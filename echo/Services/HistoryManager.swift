@@ -70,17 +70,23 @@ class HistoryManager: ObservableObject {
     }
   }
 
-  /// Adds the cleaned text to a saved dictation once `save` (from `saveTranscription`) has
-  /// written its row.
+  /// Adds the outcome of clean-up to a saved dictation once `save` (from `saveTranscription`)
+  /// has written its row. `text` is `nil` when clean-up failed.
   func savePostProcessing(
-    id: UUID, text: String, model: String, after save: Task<Bool, Never>
+    id: UUID, text: String?, model: String, duration: TimeInterval, after save: Task<Bool, Never>
   ) {
     Task {
       guard await save.value else { return }
-      if await repository.savePostProcessing(id: id, text: text, model: model) {
+      if await repository.savePostProcessing(id: id, text: text, model: model, duration: duration)
+      {
         await refreshData()
       }
     }
+  }
+
+  /// The figures behind Statistics; see `HistoryRepository.getDictationStats`.
+  func dictationStats(since: Date? = nil) async -> [DictationStat] {
+    await repository.getDictationStats(since: since)
   }
 
   func searchWithSnippets(query: String, limit: Int = 100) async -> [(TranscriptionHistory, String)]

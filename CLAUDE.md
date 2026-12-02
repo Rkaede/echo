@@ -192,6 +192,7 @@ The codebase follows MVVM pattern with clear separation:
    - `Profile.swift` - User profile system for different recording configurations
    - `TranscriptionHistory.swift` - SQLite-backed history storage models
    - `ChatCompletionModels.swift` - LLM post-processing API models
+   - `DictationStatistics.swift` - `StatisticsSummary`, which works out everything Statistics shows from history rows
 
 2. **ViewModels/** - Orchestration and business logic
    - `TranscriptionViewModel.swift` - Main workflow controller that coordinates recording, API calls, and pasting
@@ -202,6 +203,7 @@ The codebase follows MVVM pattern with clear separation:
    - `ProfilesSettingsView.swift` - Profile management interface
    - `OnboardingView.swift` - First-time setup flow for permissions and API key
    - `HistoryView.swift` - Transcription history browser with search and audio playback
+   - `StatisticsView.swift` - Settings › Statistics: totals, dictation length, then speed and failure rates for transcription models and for clean-up models
 
 4. **Services/** - External integrations and utilities
    - `APIClient.swift` - Transcription and chat requests to Groq or OpenRouter (see `APIProvider`)
@@ -315,6 +317,10 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
     `profile_id`, `post_processed_text` and `post_processing_model`.
     `CleanupReviewPrompt` documents these columns for coding agents, so keep it in step with
     schema changes
+  - Schema v9 adds `requested_model` (differs from `model_used` after a fallback),
+    `post_processing_time` and `post_processing_failed`, and failed dictations are saved with
+    `did_fail = 1` and no text. History, its count and search leave those rows out; Statistics
+    reads them through `HistoryRepository.getDictationStats`
   - Full-text search capabilities
   - Audio file references for playback
 - **Temporary files**: Audio recordings managed by `TempFileManager`

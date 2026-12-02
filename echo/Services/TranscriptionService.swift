@@ -394,6 +394,9 @@ class TranscriptionService: ObservableObject {
       }
     }
 
+    // The model the profile asks for. `modelUsed` in history differs from it after a fallback.
+    let requestedModel = activeTranscriptionModel
+
     do {
       if !shouldContinue(stage: "transcription start") {
         return .success(())
@@ -405,7 +408,7 @@ class TranscriptionService: ObservableObject {
 
       // Choose model from active profile when available
       let (resultWithTiming, modelToUse) = try await transcribeRecording(
-        audioFileURL: audioFileURL, model: activeTranscriptionModel,
+        audioFileURL: audioFileURL, model: requestedModel,
         recordingDuration: recordingDuration)
 
       if !shouldContinue(stage: "transcription response") {
@@ -498,7 +501,8 @@ class TranscriptionService: ObservableObject {
           totalNetworkTime: totalNetworkTime,
           groqProcessingTime: totalTime - legacyUploadTime,  // Server processing time
           totalTranscriptionTime: totalTime,
-          profileId: profilesService.activeProfile?.id
+          profileId: profilesService.activeProfile?.id,
+          requestedModel: requestedModel
         )
 
         historySave = (historyEntryId, historyManager.saveTranscription(historyEntry))
@@ -537,6 +541,7 @@ class TranscriptionService: ObservableObject {
           hasGroqKey: settingsManager.hasAPIKey(for: .groq),
           hasOpenRouterKey: settingsManager.hasAPIKey(for: .openRouter)
         ).value
+        let cleanupStart = Date()
         do {
           let processed = try await postProcessor.processText(
             transcribedText, promptTemplate: profile.postProcessingPrompt,
@@ -546,12 +551,19 @@ class TranscriptionService: ObservableObject {
             appState.transcriptionText = processed
             if let historySave {
               historyManager.savePostProcessing(
-                id: historySave.id, text: processed, model: ppModel, after: historySave.task)
+                id: historySave.id, text: processed, model: ppModel,
+                duration: Date().timeIntervalSince(cleanupStart), after: historySave.task)
             }
           }
         } catch {
           log("Post-processing failed: \(error)", category: loggerCategory, level: .warning)
-          // Fall back to raw text; proceed without blocking
+          // Fall back to raw text; proceed without blocking. Statistics counts the failure,
+          // unless the dictation was cancelled.
+          if let historySave, !(error is CancellationError), shouldContinue(stage: "post-processing failure") {
+            historyManager.savePostProcessing(
+              id: historySave.id, text: nil, model: ppModel,
+              duration: Date().timeIntervalSince(cleanupStart), after: historySave.task)
+          }
         }
       }
 
@@ -614,6 +626,21 @@ class TranscriptionService: ObservableObject {
 
       log("Transcription failed: \(error)", category: loggerCategory, level: .error)
       let transcriptionError = TranscriptionError.transcriptionFailed(error)
+      // Statistics counts failures per model. The row has no text, so History leaves it out.
+      if settingsManager.enableHistory {
+        historyManager.saveTranscription(
+          TranscriptionHistory(
+            transcribedText: "",
+            duration: recordingDuration,
+            modelUsed: requestedModel,
+            wordCount: 0,
+            applicationContext: activeApp,
+            totalTranscriptionTime: transcriptionStartTime.map { Date().timeIntervalSince($0) } ?? 0,
+            didFail: true,
+            errorMessage: error.localizedDescription,
+            profileId: profilesService.activeProfile?.id,
+            requestedModel: requestedModel))
+      }
       // Keep the recording so it can be retried; a long dictation is too costly to lose.
       if retrying || failedRecordings.save(audioFileURL) != nil {
         let guidance = Self.failureGuidance(for: error)

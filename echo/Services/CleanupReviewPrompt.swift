@@ -42,6 +42,7 @@ enum CleanupReviewPrompt {
       - `model_used`: the speech-to-text model; `post_processing_model`: the clean-up model
       - `application_context`: the app I was dictating into
       - `timestamp`: Unix seconds
+      - `did_fail`: 1 for a dictation that failed to transcribe; it has no text, so leave those rows out
 
       Start with this profile's cleaned dictations, newest first:
 

@@ -35,6 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
   case sound = "Sound"
   case profiles = "Profiles"
   case history = "History"
+  case statistics = "Statistics"
   case permissions = "Permissions"
   case about = "About"
 
@@ -48,6 +49,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case .sound: return "speaker.2"
     case .profiles: return "person.crop.square"
     case .history: return "clock.arrow.circlepath"
+    case .statistics: return "chart.bar"
     case .permissions: return "lock.shield"
     case .about: return "info.circle"
     }
@@ -124,6 +126,8 @@ struct SettingsView: View {
       ProfilesSettingsView(onOpenShortcuts: { selectedSection = .shortcuts })
     case .history:
       HistorySettingsView()
+    case .statistics:
+      StatisticsSettingsView()
     case .permissions:
       PermissionsSettingsView()
     case .about:
