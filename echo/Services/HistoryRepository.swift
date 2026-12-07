@@ -30,8 +30,8 @@ class HistoryRepository {
           (id, timestamp, transcribed_text, duration, audio_file_reference, language_detected,
            model_used, word_count, application_context, upload_time, groq_processing_time,
            total_transcription_time, confidence, did_fail, error_message, error_category,
-           pure_upload_time, download_time, total_network_time, profile_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+           pure_upload_time, download_time, total_network_time, profile_id, requested_model)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       """
 
     var statement: OpaquePointer?
@@ -110,6 +110,13 @@ class HistoryRepository {
         sqlite3_bind_null(statement, 20)
       }
 
+      if let requestedModel = transcription.requestedModel {
+        sqlite3_bind_text(
+          statement, 21, (requestedModel as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      } else {
+        sqlite3_bind_null(statement, 21)
+      }
+
       if sqlite3_step(statement) == SQLITE_DONE {
         print("Transcription saved successfully")
         success = true
@@ -122,8 +129,11 @@ class HistoryRepository {
     return success
   }
 
-  /// Stores the cleaned text that was pasted for a saved dictation, next to its raw transcript.
-  func savePostProcessing(id: UUID, text: String, model: String) async -> Bool {
+  /// Stores the outcome of clean-up for a saved dictation, next to its raw transcript: the
+  /// cleaned text that was pasted, or `nil` when clean-up failed and the raw text was pasted.
+  func savePostProcessing(
+    id: UUID, text: String?, model: String, duration: TimeInterval
+  ) async -> Bool {
     guard let conn = await DatabaseService.shared.connection(),
       let db = conn.opaquePointer
     else {
@@ -132,19 +142,76 @@ class HistoryRepository {
     }
 
     let updateSQL = """
-          UPDATE transcription_history SET post_processed_text = ?, post_processing_model = ?
+          UPDATE transcription_history
+          SET post_processed_text = ?, post_processing_model = ?, post_processing_time = ?,
+              post_processing_failed = ?
           WHERE id = ?;
       """
     var statement: OpaquePointer?
     var success = false
     if sqlite3_prepare_v2(db, updateSQL, -1, &statement, nil) == SQLITE_OK {
-      sqlite3_bind_text(statement, 1, (text as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      if let text {
+        sqlite3_bind_text(statement, 1, (text as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      } else {
+        sqlite3_bind_null(statement, 1)
+      }
       sqlite3_bind_text(statement, 2, (model as NSString).utf8String, -1, SQLITE_TRANSIENT)
-      sqlite3_bind_text(statement, 3, (id.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      sqlite3_bind_double(statement, 3, duration)
+      sqlite3_bind_int(statement, 4, text == nil ? 1 : 0)
+      sqlite3_bind_text(statement, 5, (id.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
       success = sqlite3_step(statement) == SQLITE_DONE
     }
     sqlite3_finalize(statement)
     return success
+  }
+
+  /// The figures Statistics is built from, oldest first, without any transcript text. Failed
+  /// dictations are included. `since` limits the rows to those at or after that time.
+  func getDictationStats(since: Date? = nil) async -> [DictationStat] {
+    guard let conn = await DatabaseService.shared.connection(),
+      let db = conn.opaquePointer
+    else {
+      print("HistoryRepository: Failed to get database connection")
+      return []
+    }
+
+    let selectSQL = """
+          SELECT timestamp, duration, word_count, model_used, requested_model,
+                 total_transcription_time, did_fail, post_processing_model, post_processing_time,
+                 post_processing_failed
+          FROM transcription_history
+          WHERE timestamp >= ?
+          ORDER BY timestamp;
+      """
+    var statement: OpaquePointer?
+    var rows: [DictationStat] = []
+    if sqlite3_prepare_v2(db, selectSQL, -1, &statement, nil) == SQLITE_OK {
+      sqlite3_bind_double(statement, 1, since?.timeIntervalSince1970 ?? 0)
+      func text(_ index: Int32) -> String? {
+        sqlite3_column_text(statement, index).map { String(cString: $0) }
+      }
+      while sqlite3_step(statement) == SQLITE_ROW {
+        rows.append(
+          DictationStat(
+            timestamp: Date(timeIntervalSince1970: sqlite3_column_double(statement, 0)),
+            duration: sqlite3_column_double(statement, 1),
+            wordCount: Int(sqlite3_column_int(statement, 2)),
+            modelUsed: text(3) ?? "",
+            requestedModel: text(4),
+            transcriptionTime: sqlite3_column_double(statement, 5),
+            didFail: sqlite3_column_int(statement, 6) == 1,
+            cleanupModel: text(7),
+            cleanupTime: sqlite3_column_type(statement, 8) == SQLITE_NULL
+              ? nil : sqlite3_column_double(statement, 8),
+            cleanupFailed: sqlite3_column_int(statement, 9) == 1))
+      }
+    } else {
+      print(
+        "HistoryRepository: Failed to prepare getDictationStats query: \(String(cString: sqlite3_errmsg(db)))"
+      )
+    }
+    sqlite3_finalize(statement)
+    return rows
   }
 
   func searchWithSnippets(query: String, limit: Int = 100) async -> Result<
@@ -165,7 +232,7 @@ class HistoryRepository {
           SELECT th.*, snippet(transcription_fts, 0, '<b>', '</b>', '...', 32) as snippet
           FROM transcription_history th
           JOIN transcription_fts fts ON th.rowid = fts.rowid
-          WHERE transcription_fts MATCH ?
+          WHERE transcription_fts MATCH ? AND th.did_fail = 0
           ORDER BY bm25(transcription_fts)
           LIMIT ?;
       """
@@ -193,6 +260,8 @@ class HistoryRepository {
     }
   }
 
+  /// The dictations History lists, newest first. Failed dictations (kept for Statistics) have
+  /// no text and are left out, as they are from the count and from search.
   func getAllTranscriptions(limit: Int = 100, offset: Int = 0) async -> [TranscriptionHistory] {
     var transcriptions: [TranscriptionHistory] = []
 
@@ -205,6 +274,7 @@ class HistoryRepository {
 
     let selectSQL = """
           SELECT * FROM transcription_history
+          WHERE did_fail = 0
           ORDER BY timestamp DESC
           LIMIT ? OFFSET ?;
       """
@@ -274,7 +344,7 @@ class HistoryRepository {
       return 0
     }
 
-    let countSQL = "SELECT COUNT(*) FROM transcription_history;"
+    let countSQL = "SELECT COUNT(*) FROM transcription_history WHERE did_fail = 0;"
     var stmt: OpaquePointer?
     var count = 0
 
@@ -392,7 +462,7 @@ class HistoryRepository {
     let downloadTime = sqlite3_column_double(statement, 17)
     let totalNetworkTime = sqlite3_column_double(statement, 18)
 
-    // Columns added in schema v8 are read by name, as they follow the original columns.
+    // Columns added from schema v8 on are read by name, as they follow the original columns.
     var addedColumns: [String: String] = [:]
     for index in stride(from: Int32(19), to: sqlite3_column_count(statement), by: 1) {
       guard let name = sqlite3_column_name(statement, index),
@@ -424,7 +494,8 @@ class HistoryRepository {
       errorCategory: errorCategory,
       profileId: addedColumns["profile_id"],
       postProcessedText: addedColumns["post_processed_text"],
-      postProcessingModel: addedColumns["post_processing_model"]
+      postProcessingModel: addedColumns["post_processing_model"],
+      requestedModel: addedColumns["requested_model"]
     )
   }
 }

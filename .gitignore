@@ -194,3 +194,6 @@ recording_*.mp3
 local.xcconfig
 # Local data: the STT evaluation harness, personal audio, review corrections and API results
 /data/
+
+# Agent worktrees
+.claude/worktrees/

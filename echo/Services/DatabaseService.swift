@@ -452,6 +452,26 @@ actor DatabaseService {
             setUserVersion(version)
             print("DatabaseService: Migrated to schema v8 (post-processing history)")
         }
+
+        if version < 9 {
+            // v9: What Statistics needs and nothing recorded before: the model the profile asked
+            // for (so a fallback shows), how long clean-up took, and whether it failed. Failed
+            // dictations are also saved from this version, with did_fail = 1 and no text.
+            let existing = columnNames(of: "transcription_history")
+            let columns = [
+                ("requested_model", "TEXT"),
+                ("post_processing_time", "REAL"),
+                ("post_processing_failed", "INTEGER NOT NULL DEFAULT 0"),
+            ]
+            for (column, type) in columns where !existing.contains(column) {
+                let addColumnSQL = "ALTER TABLE transcription_history ADD COLUMN \(column) \(type);"
+                _ = sqlite3_exec(db, addColumnSQL, nil, nil, nil)
+            }
+
+            version = 9
+            setUserVersion(version)
+            print("DatabaseService: Migrated to schema v9 (statistics)")
+        }
     }
 
     private func columnNames(of table: String) -> Set<String> {

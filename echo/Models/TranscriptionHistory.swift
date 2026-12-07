@@ -24,6 +24,7 @@ struct TranscriptionHistory: Identifiable, Codable, Equatable {
     let profileId: String?                 // Profile active when recorded (Echo 0.0.7 and later)
     let postProcessedText: String?         // Cleaned text that was pasted, when clean-up ran
     let postProcessingModel: String?       // Clean-up model that produced postProcessedText
+    let requestedModel: String?            // Model the profile asked for; differs from modelUsed after a fallback (schema v9)
 
     init(
         id: UUID = UUID(),
@@ -48,7 +49,8 @@ struct TranscriptionHistory: Identifiable, Codable, Equatable {
         errorCategory: String? = nil,
         profileId: String? = nil,
         postProcessedText: String? = nil,
-        postProcessingModel: String? = nil
+        postProcessingModel: String? = nil,
+        requestedModel: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -73,6 +75,7 @@ struct TranscriptionHistory: Identifiable, Codable, Equatable {
         self.profileId = profileId
         self.postProcessedText = postProcessedText
         self.postProcessingModel = postProcessingModel
+        self.requestedModel = requestedModel
     }
 }
 
@@ -103,7 +106,8 @@ extension TranscriptionHistory {
             errorCategory: errorCategory,
             profileId: profileId,
             postProcessedText: postProcessedText,
-            postProcessingModel: postProcessingModel
+            postProcessingModel: postProcessingModel,
+            requestedModel: requestedModel
         )
     }
 
