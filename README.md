@@ -38,7 +38,7 @@ Tap `Fn` to dictate hands-free, or hold `Fn` for push-to-talk. Echo transcribes 
 - **Improve Prompt with an Agent** — click **Copy Instructions** in any profile's post-processing settings to copy a ready-to-paste prompt for Claude Code, Codex, or another coding agent. The agent inspects that profile's local history and suggests an improved clean-up prompt tailored to the names and terms you use.
 
 ### Assistant
-Optional, and set up in **Settings › Assistant**. These use Claude through your OpenRouter key, or GPT OSS 120B with only a Groq key.
+Optional, and set up in **Settings › Assistant**. These use Claude through your OpenRouter key, or GPT OSS 120B with only a Groq key. Add an Anthropic API key in **Settings › Providers** and they call Claude on Anthropic directly, so the API credits in a Claude Max, Ultra or Team plan can pay for them.
 - **Write for me**: set a profile's mode to *Write for me* and say what you want written (*"tell her Thursday works but push it to three"*). Echo reads the window you are in and writes the reply in your style, with names spelt the way they appear on screen.
 - **Learns from your edits**: after pasting, Echo watches the pasted text for a few minutes and saves your corrected version. With **Learn from my corrections** on, a profile rewrites its own clean-up prompt about once a day and keeps the new prompt only if it makes fewer errors on dictations it was not written from. One click undoes it.
 - **Drafts**: press `⌃⌥D` in a conversation and Echo drafts your reply before you speak. Press it again to paste, say a change (*"warmer"*, *"say no instead"*), or press `Esc`. Nothing is ever sent for you.
@@ -131,9 +131,10 @@ Both presets run through OpenRouter out of the box and can be customized per pro
 
 - **OpenRouter**: Echo sends audio and transcripts to OpenRouter, which routes requests to the selected model's host (Whisper and GPT OSS 20B through OpenRouter are routed to Groq). Review [OpenRouter's Privacy Policy](https://openrouter.ai/privacy).
 - **Groq**: Audio and transcripts are sent directly to Groq. Review [Groq's Privacy Policy](https://groq.com/privacy-policy) and this [community post](https://community.groq.com/help-center-14/how-does-groq-handle-my-data-190) regarding data retention.
+- **Anthropic**: Only with an Anthropic key saved, and only for the Assistant features. What those features send (see below) then goes directly to Anthropic instead of through OpenRouter. No audio is sent to Anthropic. Review [Anthropic's Privacy Policy](https://www.anthropic.com/legal/privacy).
 
 **What Echo does locally:**
-- Stores your OpenRouter and Groq API keys in the **macOS Keychain** (never in plain text).
+- Stores your OpenRouter, Groq and Anthropic API keys in the **macOS Keychain** (never in plain text).
 - Writes temporary WAV recordings to `/tmp/echo/` and deletes them after processing. If transcription fails, Echo keeps up to the three most recent failed recordings in Application Support so you can retry them from the menu bar.
 - Keeps **History** off by default. When enabled, raw and cleaned transcripts (and optionally audio files) are stored in a local SQLite database. Using **Copy Instructions** gives the coding agent you paste it into the path to that local database.
 - Uses **Accessibility** for global shortcuts and simulating `⌘V` to paste into the active app, and **Screen Recording** for Notes Mode screenshots.

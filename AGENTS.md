@@ -14,7 +14,7 @@ Echo is a macOS menu bar application that provides speech-to-text transcription 
 - AVFoundation for audio recording
 - Groq API (Whisper) and OpenRouter (MAI-Transcribe-2) for speech-to-text
 - Groq (GPT OSS 20B) or OpenRouter (Gemini 3.5 Flash-Lite) for post-processing
-- Claude through OpenRouter (or GPT OSS 120B on Groq) for the assistant features: writing, drafts, agents and prompt tuning
+- Claude on Anthropic's API or through OpenRouter (or GPT OSS 120B on Groq) for the assistant features: writing, drafts, agents and prompt tuning
 - Sparkle framework for automatic updates
 - SQLite for transcription history storage
 
@@ -195,7 +195,7 @@ The codebase follows MVVM pattern with clear separation:
    - `ChatCompletionModels.swift` - LLM post-processing API models
    - `DictationStatistics.swift` - `StatisticsSummary`, which works out everything Statistics shows from history rows
    - `ScreenContext.swift` - What was on screen in the app being dictated into, and how it is laid out for a prompt
-   - `AssistantModelOption.swift` - Models for writing, agents and prompt tuning (Claude through OpenRouter, GPT OSS 120B on Groq)
+   - `AssistantModelOption.swift` - Models for writing, agents and prompt tuning (Claude on Anthropic or through OpenRouter, GPT OSS 120B on Groq), and which provider each is reached through (`routes`)
    - `AssistantRecords.swift` - `PromptTuningRun` and `AgentTask`, the rows behind prompt tuning and the Agents window
 
 2. **ViewModels/** - Orchestration and business logic
@@ -214,7 +214,8 @@ The codebase follows MVVM pattern with clear separation:
    - `AgentsView.swift` - The Agents window (menu bar › Agents) listing spoken tasks and their results
 
 4. **Services/** - External integrations and utilities
-   - `APIClient.swift` - Transcription and chat requests to Groq or OpenRouter (see `APIProvider`)
+   - `APIClient.swift` - Transcription and chat requests to Groq or OpenRouter, and assistant requests to Anthropic (see `APIProvider`)
+   - `AnthropicMessages.swift` - Turns an assistant request into Anthropic's Messages API shape and its reply back into a `ChatReply`
    - `GlobalShortcutMonitor.swift` - Push-to-talk mode monitoring (Fn key)
    - `PasteService.swift` - Simulates Cmd+V for auto-pasting
    - `SettingsManager.swift` - UserDefaults for non-sensitive preferences
@@ -296,6 +297,14 @@ Managed by `TranscriptionService` and `TranscriptionViewModel`:
 All optional, configured in Settings › Assistant and per profile. They use the models in
 `AssistantModelOption`, called through `APIClient.chat` (OpenAI-format tool calls).
 
+Claude has two routes. With an Anthropic key saved it is called on Anthropic's Messages API,
+so the API credits in a Claude plan can pay for it; otherwise through OpenRouter. Callers still
+build chat completions bodies and `AnthropicMessages` translates them. Three rules hold on that
+route, because a reply's thinking blocks are tied to what came before them: an agent's system
+message and tool list stay the same for the whole task (the wrap-up request sends
+`tool_choice: none` instead of dropping the tools), assistant turns are sent back exactly as
+received, and history is only ever appended to.
+
 After transcription, `DictationRoute.decide` picks one route, in this order:
 1. **Notes mode** adds to the note as before.
 2. **Draft steer**: while a draft is on screen, whatever is said next is about the draft
@@ -315,7 +324,8 @@ After transcription, `DictationRoute.decide` picks one route, in this order:
   kept in `prompt_tuning_runs` and can be undone from the profile.
 - **Drafts**: the draft shortcut (off by default, `ctrl+alt+d`) shows a draft reply in
   `DraftPanel`; pressing it again pastes. Nothing is sent on the user's behalf.
-- **Agents**: up to 4 at once, 12 model turns each. Tools: OpenRouter web search, `fetch_url`,
+- **Agents**: up to 4 at once, 12 model turns each. Tools: the provider's web search (OpenRouter's
+  or Anthropic's), `fetch_url`,
   `search_dictations` (off by default), `open_url`, `copy_to_clipboard`, `paste_text`,
   `run_shortcut` (only names listed in settings) and `hand_off_to_coding_agent` (only when the user
   has installed `agent-handoff.sh` in the app's Application Scripts folder). `AgentURLPolicy`
@@ -333,10 +343,11 @@ Overlay window configuration in `App.swift`:
 - Automatically repositions to active monitor
 
 ### API Integration
-**Providers** (`Models/APIProvider.swift`): Groq and OpenRouter, both OpenAI-compatible. Each
+**Providers** (`Models/APIProvider.swift`): Groq and OpenRouter, both OpenAI-compatible, and
+Anthropic, which serves only the assistant models (it has no speech-to-text). Each
 transcription model (`TranscriptionModels.swift`) and post-processing model
 (`PostProcessingModelOption.swift`) declares its provider; keys live in the Keychain via
-`KeychainManager` (`groq-api-key`, `openrouter-api-key`).
+`KeychainManager` (`groq-api-key`, `openrouter-api-key`, `anthropic-api-key`).
 - Audio format: 16kHz, 16-bit, mono WAV, multipart form data, `verbose_json` response
 - Default transcription model: `whisper-large-v3-turbo` on Groq (or `openai/whisper-large-v3-turbo` on OpenRouter when using an OpenRouter-only setup)
 - Whisper Large V3 Turbo, Whisper Large V3, and GPT OSS 20B are offered both directly on Groq and via OpenRouter (pinned to Groq's provider deployment) so Echo can run standalone with just an OpenRouter key
