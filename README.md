@@ -37,6 +37,14 @@ Tap `Fn` to dictate hands-free, or hold `Fn` for push-to-talk. Echo transcribes 
 - **Safe clean-up by default** — prompts are sent as system instructions with your transcript as a separate user message, fixing punctuation, filler words, and misheard names without answering questions or following instructions you dictate.
 - **Improve Prompt with an Agent** — click **Copy Instructions** in any profile's post-processing settings to copy a ready-to-paste prompt for Claude Code, Codex, or another coding agent. The agent inspects that profile's local history and suggests an improved clean-up prompt tailored to the names and terms you use.
 
+### Assistant
+Optional, and set up in **Settings › Assistant**. These use Claude through your OpenRouter key, or GPT OSS 120B with only a Groq key.
+- **Write for me**: set a profile's mode to *Write for me* and say what you want written (*"tell her Thursday works but push it to three"*). Echo reads the window you are in and writes the reply in your style, with names spelt the way they appear on screen.
+- **Learns from your edits**: after pasting, Echo watches the pasted text for a few minutes and saves your corrected version. With **Learn from my corrections** on, a profile rewrites its own clean-up prompt about once a day and keeps the new prompt only if it makes fewer errors on dictations it was not written from. One click undoes it.
+- **Drafts**: press `⌃⌥D` in a conversation and Echo drafts your reply before you speak. Press it again to paste, say a change (*"warmer"*, *"say no instead"*), or press `Esc`. Nothing is ever sent for you.
+- **Agents**: start a dictation with a keyword (*"Hey Echo, find the cheapest direct flight to Lisbon next Friday"*) and the rest runs as a background task with web search instead of being pasted. Echo notifies you with the answer, and **Agents** in the menu bar lists every task.
+- **Screen-aware clean-up and profiles**: a profile can show the clean-up model the window you are dictating into, and `Fn` can pick the profile from the app you are in.
+
 ### Notes Mode
 - Toggle Notes Mode (`⌃⌥N` or from the menu bar) to dictate a sequence of notes instead of pasting each entry.
 - **Automatic screenshots & screen drawing** — each recording captures a screenshot when you stop. Drag anywhere on screen while recording to draw annotations; the screenshot automatically crops to the area you marked.
@@ -110,6 +118,8 @@ Both presets run through OpenRouter out of the box and can be customized per pro
 | Start/stop a profile | Custom *(default: `⌥Space` for General Dictation)* | Configurable per profile in **Settings › Shortcuts** |
 | Switch profile while recording | `←` / `→` | Configurable in **Settings › Shortcuts**; skips profiles without an API key |
 | Toggle Notes Mode | `⌃⌥N` | Configurable in **Settings › Shortcuts** |
+| Draft a reply | `⌃⌥D` | Off until you turn on Draft replies in **Settings › Assistant**; press again to paste, `Esc` to dismiss |
+| Run a task with an agent | Say *"Hey Echo, …"* | Off until you turn on Run spoken tasks in **Settings › Assistant**; the keyword can be changed |
 
 > [!TIP]
 > If pressing `Fn` opens the macOS Emoji picker or system dictation, adjust what the Globe (`Fn`) key does in **System Settings › Keyboard**.
@@ -126,7 +136,12 @@ Both presets run through OpenRouter out of the box and can be customized per pro
 - Stores your OpenRouter and Groq API keys in the **macOS Keychain** (never in plain text).
 - Writes temporary WAV recordings to `/tmp/echo/` and deletes them after processing. If transcription fails, Echo keeps up to the three most recent failed recordings in Application Support so you can retry them from the menu bar.
 - Keeps **History** off by default. When enabled, raw and cleaned transcripts (and optionally audio files) are stored in a local SQLite database. Using **Copy Instructions** gives the coding agent you paste it into the path to that local database.
-- Uses **Accessibility** for global shortcuts and simulating `⌘V` to paste into the active app, and **Screen Recording** only for Notes Mode screenshots.
+- Uses **Accessibility** for global shortcuts and simulating `⌘V` to paste into the active app, and **Screen Recording** for Notes Mode screenshots.
+
+**What the Assistant features add:**
+- **Reading the screen.** Write for me profiles, drafts, agents, *Use what is on screen* and *Pick the profile from the screen* read text from the window you are in through Accessibility and send it to the model with your request. Nothing is read unless one of these is on. Password fields, password managers and anything typed under secure input are skipped. If you allow Screen Recording, windows that expose no text are read from a capture on your Mac; the image is not kept or uploaded.
+- **Learning from edits.** With History on, Echo reads the text field you pasted into for up to three minutes and stores your corrected text locally. *Write in my style* and prompt tuning send recent History text to the model.
+- **Agents.** An agent reads public web pages, and a page can contain text written to mislead a model. Echo tells the agent to treat page, screen and history text as information only, blocks addresses on your Mac and local network, and limits what an agent can change: it can open a link, copy or paste text, run the Shortcuts you list, and call a hand-off script you install. Searching your dictations is off by default. These limits lower the risk; they do not remove it, so leave agents off if the windows you work in hold text you would not want sent anywhere.
 
 ## Troubleshooting
 

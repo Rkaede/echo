@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### New Features
+
+- **Assistant settings.** A new Assistant section in Settings holds everything below. Each feature is optional. Writing, drafts and agents use Claude through your OpenRouter key, or GPT OSS 120B with only a Groq key.
+- **Write for me.** Set a profile's Mode to Write for me, then say what you want written: "tell her Thursday works but push it to three". Echo reads the window you are in and writes the reply, spelling names the way they appear on screen. Add instructions per profile, such as a sign-off. With Write in my style on, Echo first learns how you write from your History.
+- **Echo learns from your edits.** After pasting, Echo watches the pasted text for a few minutes and saves your corrected version in History, where you can see it beside the cleaned and raw text. This needs History on. Password fields are never read.
+- **Self-tuning clean-up prompts.** Turn on Learn from my corrections in a profile and, about once a day, Echo rewrites that profile's clean-up prompt from your edits, including the names and terms the transcript gets wrong. It replays recent dictations with both prompts and keeps the new one only if it makes fewer errors on dictations it was not written from. Tune Now runs it straight away and Undo puts the old prompt back.
+- **Use what is on screen.** A profile can show the clean-up model the window you are dictating into, so names and technical terms come out spelt as they are there.
+- **Pick the profile from the screen.** Give each profile a "Use when" line and fn chooses the profile from the app and window you are in.
+- **Drafts.** Turn on Draft replies, then press ⌃⌥D in a conversation and Echo drafts your reply before you say anything. Press the shortcut again to paste it, say a change ("warmer", "say no instead"), or press Esc. Nothing is sent for you.
+- **Agents.** Turn on Run spoken tasks, then start a dictation with the keyword: "Hey Echo, find the cheapest direct flight to Lisbon next Friday". The rest is run as a background task instead of being pasted. The agent can search the web and read pages, sees the window you were in, and sends a notification when it is done. Agents in the menu bar lists running and finished tasks. You can change the keyword, let agents search your dictations, list Shortcuts they may run, and install a script that hands programming tasks to a coding agent.
+
+### Improvements
+
+- **History shows what Echo wrote and what you changed.** Rows from Write for me profiles and drafts list the written text, with a switch to what you said. A row you edited after pasting gains an Edited version.
+- **Improve Prompt with an Agent uses your edits.** The copied instructions now point the coding agent at your corrected text, and leave out rows Echo wrote.
+
 ## Echo 0.0.7
 
 ### New Features

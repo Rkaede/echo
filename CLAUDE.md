@@ -14,6 +14,7 @@ Echo is a macOS menu bar application that provides speech-to-text transcription 
 - AVFoundation for audio recording
 - Groq API (Whisper) and OpenRouter (MAI-Transcribe-2) for speech-to-text
 - Groq (GPT OSS 20B) or OpenRouter (Gemini 3.5 Flash-Lite) for post-processing
+- Claude through OpenRouter (or GPT OSS 120B on Groq) for the assistant features: writing, drafts, agents and prompt tuning
 - Sparkle framework for automatic updates
 - SQLite for transcription history storage
 
@@ -193,6 +194,9 @@ The codebase follows MVVM pattern with clear separation:
    - `TranscriptionHistory.swift` - SQLite-backed history storage models
    - `ChatCompletionModels.swift` - LLM post-processing API models
    - `DictationStatistics.swift` - `StatisticsSummary`, which works out everything Statistics shows from history rows
+   - `ScreenContext.swift` - What was on screen in the app being dictated into, and how it is laid out for a prompt
+   - `AssistantModelOption.swift` - Models for writing, agents and prompt tuning (Claude through OpenRouter, GPT OSS 120B on Groq)
+   - `AssistantRecords.swift` - `PromptTuningRun` and `AgentTask`, the rows behind prompt tuning and the Agents window
 
 2. **ViewModels/** - Orchestration and business logic
    - `TranscriptionViewModel.swift` - Main workflow controller that coordinates recording, API calls, and pasting
@@ -204,6 +208,10 @@ The codebase follows MVVM pattern with clear separation:
    - `OnboardingView.swift` - First-time setup flow for permissions and API key
    - `HistoryView.swift` - Transcription history browser with search and audio playback
    - `StatisticsView.swift` - Settings › Statistics: totals, dictation length, then speed and failure rates for transcription models and for clean-up models
+   - `AssistantSettingsView.swift` - Settings › Assistant: learning from edits, writing, drafts, agents and screen reading
+   - `ProfileAssistantSections.swift` - Profile editor sections for the mode, writing instructions and prompt tuning
+   - `DraftPanel.swift` - The floating draft above the recording pill; it never takes focus
+   - `AgentsView.swift` - The Agents window (menu bar › Agents) listing spoken tasks and their results
 
 4. **Services/** - External integrations and utilities
    - `APIClient.swift` - Transcription and chat requests to Groq or OpenRouter (see `APIProvider`)
@@ -234,6 +242,18 @@ The codebase follows MVVM pattern with clear separation:
      Sounds and About credit it
    - `AudioStorageManager.swift` - Audio file storage for history playback
    - `AudioPlayerManager.swift` - Audio playback controls for history
+   - `ProfileRouter.swift` - `DictationRoute.decide` (notes, draft steer, agent, compose or dictate) and picking a profile from the screen
+   - `AccessibilityReader.swift` / `ScreenContextService.swift` - Read the focused window through Accessibility, with an on-device OCR fallback when Screen Recording is already granted
+   - `EditObserver.swift` / `EditExtraction.swift` - Watch pasted text for a few minutes and save the user's corrected version to its History row
+   - `TextScoring.swift` - Word-level edit distance, tokenised like the benchmark's `fmt_wer`
+   - `PromptTuner.swift` - `PromptTuning` (pure rules), `PromptTuner` and `TuningScheduler`: rewrite a clean-up prompt from corrections and keep it only if it scores better on held-out dictations
+   - `ComposeService.swift` - `ComposePrompt` and the requests for "Write for me" profiles and drafts
+   - `WritingStyleService.swift` - A description of how the user writes, built from History and kept in `writing-style.json`
+   - `DraftSession.swift` / `DraftSteer.swift` - The draft shortcut's state, and reading a spoken steer as accept, dismiss or revise
+   - `AgentTrigger.swift` - Matches the spoken keyword that turns a dictation into an agent task
+   - `AgentService.swift` / `AgentTools.swift` - The agent loop, its tools and `AgentURLPolicy` (public web addresses only)
+   - `AssistantRepository.swift` - SQLite storage for tuning runs and agent tasks
+   - `AssistantNotifier.swift` - Notifications for finished agent tasks and tuned prompts
 
 5. **Components/** - Reusable UI components
    - `PermissionStatusView.swift` - Permission status indicators
@@ -265,11 +285,44 @@ Managed by `TranscriptionService` and `TranscriptionViewModel`:
 2. Start recording → `AudioRecorder` captures to temporary WAV file
 3. Stop recording → Upload audio to the profile model's provider (Groq or OpenRouter)
 4. Process response → Extract transcribed text
+   - `DictationRoute.decide` then chooses what happens to the words (see Assistant Features); the steps below are the dictate route
 5. **Optional Post-Processing** → Run through LLM for enhancement/correction
 6. **History Storage** → Save transcription and audio to SQLite database; the cleaned text, profile
    and clean-up model are added to the same row after post-processing
 7. Auto-paste → `PasteService` simulates Cmd+V
 8. Cleanup → Delete temporary audio file (but preserve history audio)
+
+### Assistant Features
+All optional, configured in Settings › Assistant and per profile. They use the models in
+`AssistantModelOption`, called through `APIClient.chat` (OpenAI-format tool calls).
+
+After transcription, `DictationRoute.decide` picks one route, in this order:
+1. **Notes mode** adds to the note as before.
+2. **Draft steer**: while a draft is on screen, whatever is said next is about the draft
+   (`DraftSteer`: a bare yes pastes, a bare no dismisses, anything else revises).
+3. **Agent**: with agents on, a dictation that opens with the keyword (default "Hey Echo",
+   `AgentTrigger`) becomes a background task and nothing is pasted. Agents are off by default.
+4. **Compose**: a profile in "Write for me" mode treats the words as an instruction and writes the
+   text (`ComposeService`), using the screen and the user's writing style.
+5. **Dictate**: the usual clean-up and paste. A profile with "Use what is on screen" adds a
+   `<screen_context>` block to the system message so names are spelt as they appear there.
+
+- **Learning from edits**: `EditObserver` follows only the pasted text (anchored by the text either
+  side of it) and saves `final_text` and `edit_outcome`. It needs History on. `PromptTuner` uses
+  those rows for profiles with "Learn from my corrections": it proposes a prompt with the most
+  capable model, replays held-out dictations with both prompts, and applies the new one only when
+  word errors drop by at least 5% and three words without hurting unedited dictations. Runs are
+  kept in `prompt_tuning_runs` and can be undone from the profile.
+- **Drafts**: the draft shortcut (off by default, `ctrl+alt+d`) shows a draft reply in
+  `DraftPanel`; pressing it again pastes. Nothing is sent on the user's behalf.
+- **Agents**: up to 4 at once, 12 model turns each. Tools: OpenRouter web search, `fetch_url`,
+  `search_dictations` (off by default), `open_url`, `copy_to_clipboard`, `paste_text`,
+  `run_shortcut` (only names listed in settings) and `hand_off_to_coding_agent` (only when the user
+  has installed `agent-handoff.sh` in the app's Application Scripts folder). `AgentURLPolicy`
+  refuses loopback, private and link-local addresses, including after DNS and redirects.
+- **Screen reading** skips Echo itself, password managers, secure fields and secure input.
+- Screen, web and history text is always wrapped and described to the model as data, never as
+  instructions. Keep that wording when changing these prompts.
 
 ### Window Management
 Overlay window configuration in `App.swift`:
@@ -321,6 +374,12 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
     `post_processing_time` and `post_processing_failed`, and failed dictations are saved with
     `did_fail = 1` and no text. History, its count and search leave those rows out; Statistics
     reads them through `HistoryRepository.getDictationStats`
+  - Schema v10 adds `kind` (`dictation`, `compose`, `draft` or `agent`), `final_text`,
+    `edit_outcome` and `screen_context` to `transcription_history`; `mode`,
+    `uses_screen_context`, `routing_hint`, `auto_tune` and `compose_instructions` to `profiles`;
+    and the tables `prompt_tuning_runs` and `agent_tasks`. For `compose` and `draft` rows
+    `post_processed_text` is the text Echo wrote, so Statistics and prompt tuning read only
+    `kind = 'dictation'`
   - Full-text search capabilities
   - Audio file references for playback
 - **Temporary files**: Audio recordings managed by `TempFileManager`
@@ -410,6 +469,17 @@ Package resolution stored in `Package.resolved`.
 2. Modify `HistoryManager.swift` for new query operations
 3. Update `HistoryView.swift` for UI enhancements
 4. Consider `AudioStorageManager.swift` for audio-related features
+
+### To add an agent tool:
+1. Add its definition and handler in `AgentTools.swift` (`definitions(webSearch:)`, `run(_:)` and
+   `describe(_:)`)
+2. Keep it inside the sandbox, and limit anything that changes state to what the user set up or
+   asked for by voice. Addresses go through `AgentURLPolicy`
+3. Mention it in Settings › Assistant if the user must turn it on or configure it
+
+### To change what routes a dictation:
+1. Edit `DictationRoute.decide` in `ProfileRouter.swift` and its tests in `AgentTriggerXCTests.swift`
+2. Handle the new route in `TranscriptionService`'s pipeline and give it a `historyKind`
 
 ### To add tests:
 1. Create test file in `EchoTests/` directory (e.g., `MyServiceTests.swift`)
