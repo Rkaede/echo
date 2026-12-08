@@ -30,8 +30,9 @@ class HistoryRepository {
           (id, timestamp, transcribed_text, duration, audio_file_reference, language_detected,
            model_used, word_count, application_context, upload_time, groq_processing_time,
            total_transcription_time, confidence, did_fail, error_message, error_category,
-           pure_upload_time, download_time, total_network_time, profile_id, requested_model)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+           pure_upload_time, download_time, total_network_time, profile_id, requested_model,
+           kind, screen_context, post_processed_text, post_processing_model)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       """
 
     var statement: OpaquePointer?
@@ -117,6 +118,13 @@ class HistoryRepository {
         sqlite3_bind_null(statement, 21)
       }
 
+      sqlite3_bind_text(
+        statement, 22, (transcription.kind.rawValue as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      bindOptionalText(statement, 23, transcription.screenContext)
+      // Set when the row is written whole (a draft). Dictations add theirs after clean-up.
+      bindOptionalText(statement, 24, transcription.postProcessedText)
+      bindOptionalText(statement, 25, transcription.postProcessingModel)
+
       if sqlite3_step(statement) == SQLITE_DONE {
         print("Transcription saved successfully")
         success = true
@@ -167,6 +175,9 @@ class HistoryRepository {
 
   /// The figures Statistics is built from, oldest first, without any transcript text. Failed
   /// dictations are included. `since` limits the rows to those at or after that time.
+  ///
+  /// Drafts were never spoken, so they are left out. Text Echo wrote from an instruction
+  /// counts as a dictation, but its writing model is not a clean-up model.
   func getDictationStats(since: Date? = nil) async -> [DictationStat] {
     guard let conn = await DatabaseService.shared.connection(),
       let db = conn.opaquePointer
@@ -177,10 +188,12 @@ class HistoryRepository {
 
     let selectSQL = """
           SELECT timestamp, duration, word_count, model_used, requested_model,
-                 total_transcription_time, did_fail, post_processing_model, post_processing_time,
-                 post_processing_failed
+                 total_transcription_time, did_fail,
+                 CASE WHEN kind = 'dictation' THEN post_processing_model END,
+                 CASE WHEN kind = 'dictation' THEN post_processing_time END,
+                 CASE WHEN kind = 'dictation' THEN post_processing_failed ELSE 0 END
           FROM transcription_history
-          WHERE timestamp >= ?
+          WHERE timestamp >= ? AND kind != 'draft'
           ORDER BY timestamp;
       """
     var statement: OpaquePointer?
@@ -212,6 +225,103 @@ class HistoryRepository {
     }
     sqlite3_finalize(statement)
     return rows
+  }
+
+  /// Records what became of pasted text: unchanged, or edited to `finalText`.
+  func saveEditOutcome(id: UUID, outcome: EditOutcome, finalText: String?) async -> Bool {
+    guard let conn = await DatabaseService.shared.connection(),
+      let db = conn.opaquePointer
+    else { return false }
+
+    let updateSQL =
+      "UPDATE transcription_history SET edit_outcome = ?, final_text = ? WHERE id = ?;"
+    var statement: OpaquePointer?
+    var success = false
+    if sqlite3_prepare_v2(db, updateSQL, -1, &statement, nil) == SQLITE_OK {
+      sqlite3_bind_text(statement, 1, (outcome.rawValue as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      bindOptionalText(statement, 2, finalText)
+      sqlite3_bind_text(statement, 3, (id.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      success = sqlite3_step(statement) == SQLITE_DONE
+    }
+    sqlite3_finalize(statement)
+    return success
+  }
+
+  /// Rows matching `filter` (a SQL condition over `transcription_history`), newest first.
+  /// Failed dictations are always left out. `bind` fills the condition's parameters.
+  private func rows(
+    where filter: String, limit: Int, bind: (OpaquePointer?) -> Void = { _ in }
+  ) async -> [TranscriptionHistory] {
+    guard let conn = await DatabaseService.shared.connection(),
+      let db = conn.opaquePointer
+    else { return [] }
+
+    let selectSQL = """
+          SELECT * FROM transcription_history
+          WHERE did_fail = 0 AND \(filter)
+          ORDER BY timestamp DESC
+          LIMIT \(limit);
+      """
+    var statement: OpaquePointer?
+    var rows: [TranscriptionHistory] = []
+    if sqlite3_prepare_v2(db, selectSQL, -1, &statement, nil) == SQLITE_OK {
+      bind(statement)
+      while sqlite3_step(statement) == SQLITE_ROW {
+        if let row = parseTranscriptionFromRow(statement) { rows.append(row) }
+      }
+    } else {
+      print("HistoryRepository: query failed: \(String(cString: sqlite3_errmsg(db)))")
+    }
+    sqlite3_finalize(statement)
+    return rows
+  }
+
+  /// A profile's cleaned dictations whose text Echo watched after pasting, newest first.
+  /// These are what prompt tuning learns from and scores against.
+  func observedDictations(profileID: String, limit: Int) async -> [TranscriptionHistory] {
+    await rows(
+      where: """
+        kind = 'dictation' AND profile_id = ? AND post_processed_text IS NOT NULL
+        AND edit_outcome IS NOT NULL
+        """,
+      limit: limit
+    ) { statement in
+      sqlite3_bind_text(statement, 1, (profileID as NSString).utf8String, -1, SQLITE_TRANSIENT)
+    }
+  }
+
+  /// How many of a profile's watched dictations are newer than `since`.
+  func observedDictationCount(profileID: String, since: Date) async -> Int {
+    guard let conn = await DatabaseService.shared.connection(),
+      let db = conn.opaquePointer
+    else { return 0 }
+    let countSQL = """
+          SELECT COUNT(*) FROM transcription_history
+          WHERE did_fail = 0 AND kind = 'dictation' AND profile_id = ?
+            AND post_processed_text IS NOT NULL AND edit_outcome IS NOT NULL AND timestamp > ?;
+      """
+    var statement: OpaquePointer?
+    var count = 0
+    if sqlite3_prepare_v2(db, countSQL, -1, &statement, nil) == SQLITE_OK {
+      sqlite3_bind_text(statement, 1, (profileID as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      sqlite3_bind_double(statement, 2, since.timeIntervalSince1970)
+      if sqlite3_step(statement) == SQLITE_ROW { count = Int(sqlite3_column_int(statement, 0)) }
+    }
+    sqlite3_finalize(statement)
+    return count
+  }
+
+  /// Recent text the user pasted, for learning how they write. Agent tasks are left out:
+  /// they are requests, not writing.
+  func writingSamples(limit: Int) async -> [TranscriptionHistory] {
+    await rows(where: "kind != 'agent' AND word_count >= 4", limit: limit)
+  }
+
+  /// The most recent text the user pasted into one app.
+  func writingSamples(inApp appName: String, limit: Int) async -> [TranscriptionHistory] {
+    await rows(where: "kind != 'agent' AND application_context = ?", limit: limit) { statement in
+      sqlite3_bind_text(statement, 1, (appName as NSString).utf8String, -1, SQLITE_TRANSIENT)
+    }
   }
 
   func searchWithSnippets(query: String, limit: Int = 100) async -> Result<
@@ -495,7 +605,19 @@ class HistoryRepository {
       profileId: addedColumns["profile_id"],
       postProcessedText: addedColumns["post_processed_text"],
       postProcessingModel: addedColumns["post_processing_model"],
-      requestedModel: addedColumns["requested_model"]
+      requestedModel: addedColumns["requested_model"],
+      kind: addedColumns["kind"].flatMap(HistoryKind.init(rawValue:)) ?? .dictation,
+      finalText: addedColumns["final_text"],
+      editOutcome: addedColumns["edit_outcome"].flatMap(EditOutcome.init(rawValue:)),
+      screenContext: addedColumns["screen_context"]
     )
+  }
+
+  private func bindOptionalText(_ statement: OpaquePointer?, _ index: Int32, _ value: String?) {
+    if let value {
+      sqlite3_bind_text(statement, index, (value as NSString).utf8String, -1, SQLITE_TRANSIENT)
+    } else {
+      sqlite3_bind_null(statement, index)
+    }
   }
 }

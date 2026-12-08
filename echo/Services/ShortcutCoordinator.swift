@@ -19,6 +19,7 @@ final class ShortcutCoordinator {
   private let shortcutMonitor: GlobalShortcutMonitor
   private let profilesService: ProfilesService
   private let notesModeService: NotesModeService
+  private let draftSession: DraftSession
   private let settings: SettingsManager
   private var cancellables = Set<AnyCancellable>()
 
@@ -29,6 +30,7 @@ final class ShortcutCoordinator {
     shortcutMonitor: GlobalShortcutMonitor,
     profilesService: ProfilesService,
     notesModeService: NotesModeService,
+    draftSession: DraftSession,
     settings: SettingsManager
   ) {
     self.appState = appState
@@ -37,6 +39,7 @@ final class ShortcutCoordinator {
     self.shortcutMonitor = shortcutMonitor
     self.profilesService = profilesService
     self.notesModeService = notesModeService
+    self.draftSession = draftSession
     self.settings = settings
   }
 
@@ -80,6 +83,18 @@ final class ShortcutCoordinator {
     shortcutMonitor.onActivatePreviousProfile = { [weak self] in
       self?.handleProfileSwitch(direction: .previous)
     }
+    shortcutMonitor.onDraftShortcut = { [weak self] in
+      self?.handleDraftShortcut()
+    }
+    shortcutMonitor.onDismissDraft = { [weak self] in
+      self?.draftSession.dismiss()
+    }
+    // `$phase` publishes from `willSet`, so the new value is passed in rather than read back
+    draftSession.$phase
+      .sink { [weak self] phase in
+        self?.shortcutMonitor.setDraftShowing(phase != .hidden)
+      }
+      .store(in: &cancellables)
     // `$status` publishes from `willSet`, so the new value is passed in rather than read back
     appState.$status
       .sink { [weak self] status in
@@ -97,6 +112,7 @@ final class ShortcutCoordinator {
       .store(in: &cancellables)
 
     shortcutMonitor.loadNotesModeShortcut(settings.notesModeShortcut)
+    shortcutMonitor.loadDraftShortcut(settings.activeDraftShortcut)
     shortcutMonitor.loadProfileNavigationShortcuts(
       previous: settings.previousProfileShortcut,
       next: settings.nextProfileShortcut
@@ -108,6 +124,17 @@ final class ShortcutCoordinator {
   private func handleNotesModeToggle() {
     print("ShortcutCoordinator: Notes mode shortcut triggered")
     notesModeService.toggle()
+  }
+
+  /// Writes a draft, or pastes the one showing. Ignored while a dictation is under way: a
+  /// draft is steered by speaking, and the two must not fight over the paste.
+  private func handleDraftShortcut() {
+    switch appState.status {
+    case .idle, .inserted, .cancelled, .noSpeechDetected, .error:
+      draftSession.toggle()
+    default:
+      break
+    }
   }
 
   private func handleCancelRecording() {

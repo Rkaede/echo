@@ -7,6 +7,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   // `App`, so their state changes never re-run the app's scenes, menu bar or windows.
   private var overlayController: OverlayPanelController?
   private var shortcutCoordinator: ShortcutCoordinator?
+  private var draftPanelController: DraftPanelController?
   private var viewModel: TranscriptionViewModel?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -34,10 +35,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
       shortcutMonitor: GlobalShortcutMonitor.shared,
       profilesService: ProfilesService.shared,
       notesModeService: NotesModeService.shared,
+      draftSession: DraftSession.shared,
       settings: SettingsManager.shared
     )
     shortcutCoordinator.start()
     self.shortcutCoordinator = shortcutCoordinator
+
+    let draftPanelController = DraftPanelController(
+      session: DraftSession.shared, displayManager: DisplayManager.shared)
+    draftPanelController.start()
+    self.draftPanelController = draftPanelController
+
+    // Background work: notifications for it, the daily prompt tuning, and saved agent tasks.
+    AssistantNotifier.shared.start()
+    TuningScheduler.shared.start()
+    Task { await AgentStore.shared.load() }
 
     TempFileManager.shared.performStartupCleanup()
     TempFileManager.shared.startPeriodicCleanup()

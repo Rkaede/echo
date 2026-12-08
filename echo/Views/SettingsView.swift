@@ -34,6 +34,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
   case shortcuts = "Shortcuts"
   case sound = "Sound"
   case profiles = "Profiles"
+  case assistant = "Assistant"
   case history = "History"
   case statistics = "Statistics"
   case permissions = "Permissions"
@@ -48,6 +49,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case .shortcuts: return "keyboard"
     case .sound: return "speaker.2"
     case .profiles: return "person.crop.square"
+    case .assistant: return "sparkles"
     case .history: return "clock.arrow.circlepath"
     case .statistics: return "chart.bar"
     case .permissions: return "lock.shield"
@@ -124,6 +126,8 @@ struct SettingsView: View {
       SoundSettingsView()
     case .profiles:
       ProfilesSettingsView(onOpenShortcuts: { selectedSection = .shortcuts })
+    case .assistant:
+      AssistantSettingsView(onOpenHistorySettings: { selectedSection = .history })
     case .history:
       HistorySettingsView()
     case .statistics:
@@ -539,7 +543,8 @@ struct ShortcutsSettingsView: View {
 
         guard validateShortcut(normalized, against:
           profilesService.profiles.map(\.shortcut) + [
-            settings.previousProfileShortcut, settings.nextProfileShortcut
+            settings.previousProfileShortcut, settings.nextProfileShortcut,
+            settings.activeDraftShortcut,
           ]) else { return }
 
         settings.notesModeShortcut = normalized ?? ""
@@ -599,7 +604,9 @@ struct ShortcutsSettingsView: View {
       )
 
     guard validateShortcut(normalized, against:
-      profilesService.profiles.map(\.shortcut) + [settings.notesModeShortcut, otherShortcut]
+      profilesService.profiles.map(\.shortcut) + [
+        settings.notesModeShortcut, otherShortcut, settings.activeDraftShortcut,
+      ]
     ) else { return }
 
     if isPrevious {
@@ -707,6 +714,34 @@ extension View {
   /// The inset every settings pane shares, so the grouped form cards line up from pane to pane.
   func settingsPanePadding() -> some View {
     padding(EdgeInsets(top: 0, leading: 20, bottom: 20, trailing: 0))
+  }
+}
+
+/// Small grey text under a setting that says what it does.
+struct SettingsCaption: View {
+  private let text: String
+
+  init(_ text: String) { self.text = text }
+
+  var body: some View {
+    Text(text)
+      .font(.caption)
+      .foregroundColor(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// A caption-sized warning about a setting that cannot work as things stand.
+struct SettingsWarning: View {
+  private let text: String
+
+  init(_ text: String) { self.text = text }
+
+  var body: some View {
+    Label(text, systemImage: "exclamationmark.triangle.fill")
+      .font(.caption)
+      .foregroundColor(.orange)
   }
 }
 

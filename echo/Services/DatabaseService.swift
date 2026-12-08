@@ -472,6 +472,78 @@ actor DatabaseService {
             setUserVersion(version)
             print("DatabaseService: Migrated to schema v9 (statistics)")
         }
+
+        if version < 10 {
+            // v10: What the assistant features need. Profiles gain a mode (dictate or write for
+            // me), whether to read the screen, a hint for picking the profile from the screen,
+            // whether Echo may tune the prompt, and instructions for the writing mode. Each dictation gains its kind, the text the
+            // user ended up with after editing what Echo pasted, and what was on screen. Two
+            // new tables keep prompt tuning runs and spoken agent tasks.
+            let profileColumns = [
+                ("mode", "TEXT NOT NULL DEFAULT 'dictate'"),
+                ("uses_screen_context", "INTEGER NOT NULL DEFAULT 0"),
+                ("routing_hint", "TEXT NOT NULL DEFAULT ''"),
+                ("auto_tune", "INTEGER NOT NULL DEFAULT 0"),
+                ("compose_instructions", "TEXT NOT NULL DEFAULT ''"),
+            ]
+            let existingProfileColumns = columnNames(of: "profiles")
+            for (column, type) in profileColumns where !existingProfileColumns.contains(column) {
+                _ = sqlite3_exec(db, "ALTER TABLE profiles ADD COLUMN \(column) \(type);", nil, nil, nil)
+            }
+
+            let historyColumns = [
+                ("kind", "TEXT NOT NULL DEFAULT 'dictation'"),
+                ("final_text", "TEXT"),
+                ("edit_outcome", "TEXT"),
+                ("screen_context", "TEXT"),
+            ]
+            let existingHistoryColumns = columnNames(of: "transcription_history")
+            for (column, type) in historyColumns where !existingHistoryColumns.contains(column) {
+                _ = sqlite3_exec(
+                    db, "ALTER TABLE transcription_history ADD COLUMN \(column) \(type);", nil, nil, nil)
+            }
+
+            let createTables = """
+            CREATE TABLE IF NOT EXISTS prompt_tuning_runs (
+              id TEXT PRIMARY KEY,
+              profile_id TEXT NOT NULL,
+              started_at REAL NOT NULL,
+              finished_at REAL,
+              outcome TEXT NOT NULL,
+              example_count INTEGER NOT NULL DEFAULT 0,
+              correction_count INTEGER NOT NULL DEFAULT 0,
+              scored_words INTEGER NOT NULL DEFAULT 0,
+              baseline_errors INTEGER NOT NULL DEFAULT 0,
+              candidate_errors INTEGER NOT NULL DEFAULT 0,
+              old_prompt TEXT NOT NULL,
+              new_prompt TEXT,
+              summary TEXT,
+              vocabulary TEXT,
+              message TEXT,
+              reverted_at REAL
+            );
+            CREATE INDEX IF NOT EXISTS idx_tuning_runs_profile
+              ON prompt_tuning_runs(profile_id, started_at DESC);
+
+            CREATE TABLE IF NOT EXISTS agent_tasks (
+              id TEXT PRIMARY KEY,
+              created_at REAL NOT NULL,
+              finished_at REAL,
+              request TEXT NOT NULL,
+              status TEXT NOT NULL,
+              result TEXT,
+              steps TEXT,
+              application_context TEXT,
+              model TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_tasks_created ON agent_tasks(created_at DESC);
+            """
+            _ = sqlite3_exec(db, createTables, nil, nil, nil)
+
+            version = 10
+            setUserVersion(version)
+            print("DatabaseService: Migrated to schema v10 (assistant)")
+        }
     }
 
     private func columnNames(of table: String) -> Set<String> {

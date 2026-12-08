@@ -86,6 +86,36 @@ class ProfilesService: ObservableObject {
         await load()
     }
 
+    /// Saves a new profile with every setting the editor can change. `id` and the dates
+    /// are replaced, so a copy of an existing profile can be passed in.
+    func create(from template: Profile) async throws {
+        let now = Date()
+        var profile = Profile(
+            id: UUID().uuidString,
+            title: template.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            isDefault: template.isDefault,
+            isEnabled: template.isEnabled,
+            shortcut: template.shortcut.flatMap { $0.isEmpty ? nil : ShortcutUtils.normalize($0) },
+            transcriptionModel: template.transcriptionModel,
+            postProcessingEnabled: template.postProcessingEnabled,
+            postProcessingPrompt: template.postProcessingPrompt,
+            postProcessingModel: template.postProcessingModel.isEmpty
+                ? PostProcessingModelOption.defaultOptionValue : template.postProcessingModel,
+            iconName: template.iconName,
+            iconColor: template.iconColor,
+            createdAt: now,
+            updatedAt: now
+        )
+        profile.mode = template.mode
+        profile.usesScreenContext = template.usesScreenContext
+        profile.routingHint = template.routingHint
+        profile.autoTuneEnabled = template.autoTuneEnabled
+        profile.composeInstructions = template.composeInstructions
+        try validate(profile: profile, ignoreId: nil)
+        _ = try await repo.create(profile)
+        await load()
+    }
+
     func update(profile: Profile) async throws {
         try validate(profile: profile, ignoreId: profile.id)
         _ = try await repo.update(profile.id, patch: profile)
@@ -163,7 +193,8 @@ class ProfilesService: ObservableObject {
             profiles.filter { $0.id != ignoreId }.map(\.shortcut) + [
                 settings.notesModeShortcut,
                 settings.previousProfileShortcut,
-                settings.nextProfileShortcut
+                settings.nextProfileShortcut,
+                settings.activeDraftShortcut
             ])
 
         // model (basic check against current supported)

@@ -2,6 +2,24 @@ import Foundation
 import SwiftUI
 import CoreGraphics
 
+/// What a profile does with the words it hears.
+enum ProfileMode: String, Codable, CaseIterable, Identifiable {
+    /// Pastes what was said, cleaned up when post-processing is on.
+    case dictate
+    /// Treats what was said as an instruction and writes the text it asks for, using what is
+    /// on screen and the user's writing style ("tell her Thursday works").
+    case compose
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .dictate: return "Dictate"
+        case .compose: return "Write for me"
+        }
+    }
+}
+
 struct Profile: Identifiable, Codable, Equatable {
     let id: String
     var title: String
@@ -16,6 +34,20 @@ struct Profile: Identifiable, Codable, Equatable {
     var iconColor: String?
     let createdAt: Date
     var updatedAt: Date
+    // Added in schema v10. They have defaults so profiles made before it need no changes.
+    var mode: ProfileMode = .dictate
+    /// Dictate mode: show the clean-up model what is on screen, so names are spelt as they
+    /// appear there. Compose mode always reads the screen.
+    var usesScreenContext: Bool = false
+    /// When to use this profile, in the user's words. Read when Echo picks the profile from
+    /// what is on screen.
+    var routingHint: String = ""
+    /// Let Echo rewrite the clean-up prompt from the user's corrections (`PromptTuner`).
+    var autoTuneEnabled: Bool = false
+    /// Compose mode: what the writer should keep to for this profile ("British English, sign
+    /// off with my first name"). Kept apart from the clean-up prompt, which says the opposite
+    /// of what a writer needs: never to answer or act on what was said.
+    var composeInstructions: String = ""
 }
 
 struct AppAssignment: Identifiable, Codable, Equatable {

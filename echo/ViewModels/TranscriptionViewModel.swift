@@ -79,7 +79,7 @@ class TranscriptionViewModel: ObservableObject {
     // Allow immediate restart from transient completion states.
     switch appState.status {
     case .idle, .error, .inserted, .cancelled, .noSpeechDetected:
-      await startRecording(mode: .pushToTalk)
+      await startRecording(mode: .pushToTalk, pickProfile: true)
     case .recording, .initiatingRecording, .processing, .postProcessing, .confirmingCancel:
       // Don't start if already recording or processing
       print("TranscriptionViewModel: Cannot start push-to-talk recording - already in \(appState.status) state")
@@ -126,8 +126,12 @@ class TranscriptionViewModel: ObservableObject {
     _ = await transcriptionService.retryFailedRecording()
   }
 
-  private func startRecording(mode: RecordingMode = .toggle) async {
-    let result = await transcriptionService.startRecording(mode: mode) { [weak self] in
+  /// - Parameter pickProfile: true for fn, which is not tied to a profile, so Echo may pick
+  ///   one from the screen. A profile's own shortcut always means that profile.
+  private func startRecording(mode: RecordingMode = .toggle, pickProfile: Bool = false) async {
+    let result = await transcriptionService.startRecording(
+      mode: mode, pickProfile: pickProfile
+    ) { [weak self] in
       // Fn startup owns deferred stop/cancel intent until the service returns. Suppress
       // the sound even while the recording status still says the mic is ready.
       self?.fnCoordinator.hasPendingEndRequest == false

@@ -9,15 +9,49 @@ struct HistoryView: View {
   @State private var isLoadingMore = false
   @State private var searchResults: [TranscriptionHistory] = []
   @State private var isSearching = false
-  @State private var textVersion: TextVersion = .cleaned
+  @State private var textVersion: TextVersion = .pasted
 
-  /// Which text the detail pane shows for a dictation that was cleaned up. The choice stays
-  /// as you move between dictations, so several can be compared the same way.
-  private enum TextVersion: String, CaseIterable, Identifiable {
-    case cleaned = "Cleaned"
-    case raw = "Raw"
+  /// Which text the detail pane shows for a row that has more than one. The choice stays as
+  /// you move between rows, so several can be compared the same way.
+  private enum TextVersion: CaseIterable, Identifiable {
+    /// What the user ended up with after changing the pasted text.
+    case edited
+    /// What Echo pasted: the cleaned transcript, or the text it wrote.
+    case pasted
+    /// What was said.
+    case spoken
 
-    var id: String { rawValue }
+    var id: Self { self }
+
+    func label(for kind: HistoryKind) -> String {
+      switch self {
+      case .edited: return "Edited"
+      case .pasted: return kind == .dictation ? "Cleaned" : "Written"
+      case .spoken: return kind == .dictation ? "Raw" : "Said"
+      }
+    }
+
+    func copyTitle(for kind: HistoryKind) -> String {
+      switch self {
+      case .edited: return "Copy Edited Text"
+      case .pasted: return kind == .dictation ? "Copy Cleaned Text" : "Copy Written Text"
+      case .spoken: return kind == .dictation ? "Copy Raw Transcript" : "Copy What Was Said"
+      }
+    }
+
+    func text(in transcription: TranscriptionHistory) -> String? {
+      switch self {
+      case .edited: return transcription.finalText
+      case .pasted: return transcription.postProcessedText
+      case .spoken:
+        return transcription.transcribedText.isEmpty ? nil : transcription.transcribedText
+      }
+    }
+
+    /// The versions a row has, in the order the picker shows them.
+    static func available(in transcription: TranscriptionHistory) -> [TextVersion] {
+      allCases.filter { $0.text(in: transcription) != nil }
+    }
   }
 
   private let itemsPerPage = 50
@@ -196,16 +230,10 @@ struct HistoryView: View {
             selectedTranscription = transcription
           }
           .contextMenu {
-            if let cleaned = transcription.postProcessedText {
-              Button("Copy Cleaned Text") {
-                copyToClipboard(cleaned)
-              }
-              Button("Copy Raw Transcript") {
-                copyToClipboard(transcription.transcribedText)
-              }
-            } else {
-              Button("Copy Text") {
-                copyToClipboard(transcription.transcribedText)
+            let versions = TextVersion.available(in: transcription)
+            ForEach(versions) { version in
+              Button(versions.count == 1 ? "Copy Text" : version.copyTitle(for: transcription.kind)) {
+                copyToClipboard(version.text(in: transcription) ?? "")
               }
             }
 
@@ -313,17 +341,24 @@ struct HistoryView: View {
             .padding(.vertical, 8)
 
           VStack(alignment: .leading, spacing: 12) {
-            // Only dictations that were cleaned up have two texts to choose between.
-            if transcription.postProcessedText != nil {
-              Picker("Text", selection: $textVersion) {
-                ForEach(TextVersion.allCases) { version in
-                  Text(version.rawValue).tag(version)
+            // Only rows Echo changed, or the user edited afterwards, have texts to choose between.
+            let versions = TextVersion.available(in: transcription)
+            if versions.count > 1 {
+              Picker(
+                "Text",
+                selection: Binding(
+                  get: { shownVersion(for: transcription) },
+                  set: { textVersion = $0 }
+                )
+              ) {
+                ForEach(versions) { version in
+                  Text(version.label(for: transcription.kind)).tag(version)
                 }
               }
               .pickerStyle(.segmented)
               .labelsHidden()
               .fixedSize()
-              .help("Cleaned is the text Echo pasted. Raw is the transcript before clean-up.")
+              .help(versionsHelp(for: transcription, versions: versions))
             }
 
             Text(shownText(for: transcription))
@@ -345,10 +380,13 @@ struct HistoryView: View {
 
   private func metadataGrid(for transcription: TranscriptionHistory) -> some View {
     Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
-      GridRow {
-        Text("Duration:")
-          .foregroundColor(.secondary)
-        Text(transcription.formattedDuration)
+      // A draft was written before anything was said, so it has no recording.
+      if transcription.kind != .draft {
+        GridRow {
+          Text("Duration:")
+            .foregroundColor(.secondary)
+          Text(transcription.formattedDuration)
+        }
       }
 
       GridRow {
@@ -357,15 +395,17 @@ struct HistoryView: View {
         Text("\(transcription.wordCount)")
       }
 
-      GridRow {
-        Text("Model:")
-          .foregroundColor(.secondary)
-        Text(transcription.modelUsed)
+      if !transcription.modelUsed.isEmpty {
+        GridRow {
+          Text("Model:")
+            .foregroundColor(.secondary)
+          Text(transcription.modelUsed)
+        }
       }
 
       if let model = transcription.postProcessingModel {
         GridRow {
-          Text("Clean-up Model:")
+          Text(transcription.kind == .dictation ? "Clean-up Model:" : "Writing Model:")
             .foregroundColor(.secondary)
           Text(cleanUpModelLabel(model))
         }
@@ -397,29 +437,53 @@ struct HistoryView: View {
         }
       }
 
-      GridRow {
-        Text("Processing Time:")
-          .foregroundColor(.secondary)
-        Text(String(format: "%.2fs", transcription.totalTranscriptionTime))
+      if transcription.kind != .draft {
+        GridRow {
+          Text("Processing Time:")
+            .foregroundColor(.secondary)
+          Text(String(format: "%.2fs", transcription.totalTranscriptionTime))
+        }
       }
     }
   }
 
-  /// The text the detail pane shows and its Copy button copies: the cleaned text when the
-  /// dictation has one and it is chosen, otherwise the raw transcript.
-  private func shownText(for transcription: TranscriptionHistory) -> String {
-    if textVersion == .cleaned, let cleaned = transcription.postProcessedText {
-      return cleaned
-    }
-    return transcription.transcribedText
+  /// The chosen version when the row has it, otherwise the nearest one it does have.
+  private func shownVersion(for transcription: TranscriptionHistory) -> TextVersion {
+    let versions = TextVersion.available(in: transcription)
+    if versions.contains(textVersion) { return textVersion }
+    return [.pasted, .spoken, .edited].first(where: versions.contains) ?? .spoken
   }
 
-  /// The stored clean-up model as Settings names it, or the stored ID for a model that is no
-  /// longer offered.
+  /// The text the detail pane shows and its Copy button copies.
+  private func shownText(for transcription: TranscriptionHistory) -> String {
+    shownVersion(for: transcription).text(in: transcription) ?? transcription.transcribedText
+  }
+
+  private func versionsHelp(
+    for transcription: TranscriptionHistory, versions: [TextVersion]
+  ) -> String {
+    var parts: [String] = []
+    if versions.contains(.edited) { parts.append("Edited is the text after your changes.") }
+    if transcription.kind == .dictation {
+      if versions.contains(.pasted) { parts.append("Cleaned is the text Echo pasted.") }
+      parts.append("Raw is the transcript before clean-up.")
+    } else {
+      parts.append("Written is the text Echo pasted.")
+      if versions.contains(.spoken) { parts.append("Said is what you told it.") }
+    }
+    return parts.joined(separator: " ")
+  }
+
+  /// The stored clean-up or writing model as Settings names it, or the stored ID for a model
+  /// that is no longer offered.
   private func cleanUpModelLabel(_ model: String) -> String {
-    guard let option = PostProcessingModelOption.allOptions.first(where: { $0.value == model })
-    else { return model }
-    return "\(option.label) · \(option.provider.displayName)"
+    if let option = PostProcessingModelOption.allOptions.first(where: { $0.value == model }) {
+      return "\(option.label) · \(option.provider.displayName)"
+    }
+    if let option = AssistantModelOption.allOptions.first(where: { $0.value == model }) {
+      return "\(option.label) · \(option.provider.displayName)"
+    }
+    return model
   }
 
   private func deleteTranscription(_ transcription: TranscriptionHistory) {

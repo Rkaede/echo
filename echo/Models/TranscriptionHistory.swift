@@ -1,5 +1,26 @@
 import Foundation
 
+/// What a history row records. Only `dictation` rows are clean-ups of what was said, so
+/// they are the ones prompt tuning learns from.
+enum HistoryKind: String, Codable {
+    /// Speech pasted as text, cleaned up or not.
+    case dictation
+    /// A spoken instruction (`transcribedText`) and the text Echo wrote for it.
+    case compose
+    /// A draft Echo wrote before anything was said. `transcribedText` holds any spoken steers.
+    case draft
+    /// A spoken task handed to an agent. Nothing was pasted.
+    case agent
+}
+
+/// What happened to pasted text afterwards, as far as Echo could see (`EditObserver`).
+enum EditOutcome: String, Codable {
+    /// The text was still as pasted when the user moved on.
+    case unedited
+    /// The user changed it; `finalText` has what they ended up with.
+    case edited
+}
+
 struct TranscriptionHistory: Identifiable, Codable, Equatable {
     let id: UUID
     let timestamp: Date
@@ -25,6 +46,10 @@ struct TranscriptionHistory: Identifiable, Codable, Equatable {
     let postProcessedText: String?         // Cleaned text that was pasted, when clean-up ran
     let postProcessingModel: String?       // Clean-up model that produced postProcessedText
     let requestedModel: String?            // Model the profile asked for; differs from modelUsed after a fallback (schema v9)
+    let kind: HistoryKind                  // Dictation, written text, draft or agent task (schema v10)
+    let finalText: String?                 // The pasted text after the user's edits, when Echo saw them
+    let editOutcome: EditOutcome?          // nil when Echo could not watch the text field
+    let screenContext: String?             // What was on screen, when the profile read it
 
     init(
         id: UUID = UUID(),
@@ -50,7 +75,11 @@ struct TranscriptionHistory: Identifiable, Codable, Equatable {
         profileId: String? = nil,
         postProcessedText: String? = nil,
         postProcessingModel: String? = nil,
-        requestedModel: String? = nil
+        requestedModel: String? = nil,
+        kind: HistoryKind = .dictation,
+        finalText: String? = nil,
+        editOutcome: EditOutcome? = nil,
+        screenContext: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -76,6 +105,10 @@ struct TranscriptionHistory: Identifiable, Codable, Equatable {
         self.postProcessedText = postProcessedText
         self.postProcessingModel = postProcessingModel
         self.requestedModel = requestedModel
+        self.kind = kind
+        self.finalText = finalText
+        self.editOutcome = editOutcome
+        self.screenContext = screenContext
     }
 }
 
@@ -107,8 +140,18 @@ extension TranscriptionHistory {
             profileId: profileId,
             postProcessedText: postProcessedText,
             postProcessingModel: postProcessingModel,
-            requestedModel: requestedModel
+            requestedModel: requestedModel,
+            kind: kind,
+            finalText: finalText,
+            editOutcome: editOutcome,
+            screenContext: screenContext
         )
+    }
+
+    /// The text the user ended up with: their edited version when Echo saw one, otherwise
+    /// what was pasted.
+    var keptText: String {
+        finalText ?? postProcessedText ?? transcribedText
     }
 
     // Shared because these are read from view bodies for every row on every render, and
@@ -145,11 +188,21 @@ extension TranscriptionHistory {
         }
     }
     
-    var truncatedText: String {
-        if transcribedText.count <= 50 {
-            return transcribedText
+    /// The text a row is listed by: what was said, or what Echo wrote when the writing is
+    /// the point of the row.
+    var listText: String {
+        switch kind {
+        case .dictation, .agent: return transcribedText
+        case .compose, .draft: return postProcessedText ?? transcribedText
         }
-        return String(transcribedText.prefix(50)) + "..."
+    }
+
+    var truncatedText: String {
+        let text = listText
+        if text.count <= 50 {
+            return text
+        }
+        return String(text.prefix(50)) + "..."
     }
     
     var displayText: AttributedString {

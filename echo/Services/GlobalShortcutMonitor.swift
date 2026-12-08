@@ -19,6 +19,9 @@ class GlobalShortcutMonitor {
   private var notesModeShortcut: ShortcutUtils.ParsedShortcut?
   private var previousProfileShortcut: ShortcutUtils.ParsedShortcut?
   private var nextProfileShortcut: ShortcutUtils.ParsedShortcut?
+  private var draftShortcut: ShortcutUtils.ParsedShortcut?
+  /// True while a draft is on screen, when Esc dismisses it.
+  private var isDraftShowing = false
   private var profileShortcuts: [(id: String, shortcut: ShortcutUtils.ParsedShortcut)] = []
   private var lastEventTimestamp: Date?
   private var eventTapCheckTimer: Timer?
@@ -30,6 +33,8 @@ class GlobalShortcutMonitor {
   var onActivateNextProfile: (@MainActor () -> Void)?
   var onActivatePreviousProfile: (@MainActor () -> Void)?
   var onProfileRecordingShortcut: (@MainActor (_ profileID: String, _ keyTime: TimeInterval) -> Void)?
+  var onDraftShortcut: (@MainActor () -> Void)?
+  var onDismissDraft: (@MainActor () -> Void)?
 
   init(startMonitoring: Bool = true) {
     if startMonitoring { self.startMonitoring() }
@@ -245,6 +250,17 @@ class GlobalShortcutMonitor {
       return nil  // Consume the event
     }
 
+    if !isToggleHotkeySuspended, let draftShortcut,
+      shortcutMatches(draftShortcut, keyCode: keyCode, flags: flags)
+    {
+      // Held down, it must not write a draft and paste it in one go.
+      if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+        log("Draft shortcut matched", category: loggerCategory, level: .info)
+        deliver { self.onDraftShortcut?() }
+      }
+      return nil
+    }
+
     if isRecording, !isToggleHotkeySuspended,
       let previousShortcut = previousProfileShortcut,
       shortcutMatches(previousShortcut, keyCode: keyCode, flags: flags)
@@ -295,6 +311,9 @@ class GlobalShortcutMonitor {
         )
         deliver { self.onCancelRecording?() }
         return nil  // Consume the event - don't let it reach other apps
+      } else if isDraftShowing {
+        deliver { self.onDismissDraft?() }
+        return nil
       } else {
         log(
           "Escape key pressed but not recording; letting event pass through",
@@ -377,6 +396,17 @@ class GlobalShortcutMonitor {
     }
     notesModeShortcut = parsed
     log("Loaded notes mode shortcut: \(shortcut)", category: loggerCategory, level: .info)
+  }
+
+  func loadDraftShortcut(_ shortcut: String?) {
+    draftShortcut = shortcut.flatMap(ShortcutUtils.parse)
+    log(
+      draftShortcut == nil ? "Draft shortcut cleared" : "Loaded draft shortcut",
+      category: loggerCategory, level: .info)
+  }
+
+  func setDraftShowing(_ isShowing: Bool) {
+    isDraftShowing = isShowing
   }
 
   func loadProfileShortcuts(_ profiles: [Profile]) {

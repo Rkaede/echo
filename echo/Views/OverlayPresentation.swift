@@ -87,10 +87,16 @@ struct OverlayPresentation {
   static func displayText(
     status: RecordingStatus,
     showingProfileName: String? = nil,
-    currentInputDevice: String = ""
+    currentInputDevice: String = "",
+    statusLabel: String? = nil
   ) -> String {
     if let profileName = showingProfileName {
       return profileName
+    }
+
+    // Set by the pipeline when the status alone would mislead, e.g. "Writing"
+    if let statusLabel {
+      return statusLabel
     }
 
     // Naming the mic lets a wrong one be caught before anything is said

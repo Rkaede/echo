@@ -26,6 +26,7 @@ struct OverlayContentView: View {
         errorCategory: appState.errorCategory,
         errorRecoveryHint: appState.errorRecoveryHint,
         errorTitle: appState.errorTitle,
+        statusLabel: appState.activeStatusLabel,
         notesMode: notesModeContent
       )
       .help(appState.status == .error ? appState.errorMessage : "")

@@ -84,6 +84,34 @@ class HistoryManager: ObservableObject {
     }
   }
 
+  /// Records what became of a dictation's pasted text once `save` has written its row.
+  func saveEditOutcome(
+    id: UUID, outcome: EditOutcome, finalText: String?, after save: Task<Bool, Never>? = nil
+  ) {
+    Task {
+      if let save, await !save.value { return }
+      if await repository.saveEditOutcome(id: id, outcome: outcome, finalText: finalText) {
+        await refreshData()
+      }
+    }
+  }
+
+  func observedDictations(profileID: String, limit: Int = 400) async -> [TranscriptionHistory] {
+    await repository.observedDictations(profileID: profileID, limit: limit)
+  }
+
+  func observedDictationCount(profileID: String, since: Date) async -> Int {
+    await repository.observedDictationCount(profileID: profileID, since: since)
+  }
+
+  func writingSamples(limit: Int) async -> [TranscriptionHistory] {
+    await repository.writingSamples(limit: limit)
+  }
+
+  func writingSamples(inApp appName: String, limit: Int) async -> [TranscriptionHistory] {
+    await repository.writingSamples(inApp: appName, limit: limit)
+  }
+
   /// The figures behind Statistics; see `HistoryRepository.getDictationStats`.
   func dictationStats(since: Date? = nil) async -> [DictationStat] {
     await repository.getDictationStats(since: since)

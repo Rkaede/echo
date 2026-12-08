@@ -47,6 +47,38 @@ class SettingsManager: ObservableObject {
   @AppStorage("previousProfileShortcut") var previousProfileShortcut = "left"
   @AppStorage("nextProfileShortcut") var nextProfileShortcut = "right"
 
+  // MARK: - Assistant
+
+  /// After pasting, watch the text field for a while and keep what the user changes.
+  @AppStorage("learnFromEdits") var learnFromEdits = true
+  /// With fn, choose the profile from what is on screen (`ProfileRouter`).
+  @AppStorage("autoPickProfile") var autoPickProfile = false
+  /// The model that writes for the user: compose profiles and drafts.
+  @AppStorage("writingModel") var writingModel = AssistantModelOption.defaultWritingValue
+  /// Learn how the user writes from History and write in that style (`WritingStyleService`).
+  @AppStorage("useWritingStyle") var useWritingStyle = true
+  /// Drafts are off until the user turns them on, so their shortcut takes no key by surprise.
+  @AppStorage("draftsEnabled") var draftsEnabled = false
+  /// Shows a draft reply for the focused text field, and pastes it when pressed again.
+  @AppStorage("draftShortcut") var draftShortcut = "ctrl+alt+d"
+
+  /// The draft shortcut while drafts are on, for loading into the shortcut monitor and for
+  /// checking other shortcuts against.
+  var activeDraftShortcut: String? {
+    draftsEnabled && !draftShortcut.isEmpty ? draftShortcut : nil
+  }
+  /// A dictation that starts with `agentKeyword` is run as a task instead of being pasted.
+  @AppStorage("agentsEnabled") var agentsEnabled = false
+  @AppStorage("agentKeyword") var agentKeyword = AgentTrigger.defaultKeyword
+  @AppStorage("agentModel") var agentModel = AssistantModelOption.defaultAgentValue
+  @AppStorage("agentWebSearch") var agentWebSearch = true
+  /// Let agents search what the user has dictated before.
+  @AppStorage("agentHistoryAccess") var agentHistoryAccess = false
+  /// Names of the Shortcuts an agent may run, one per line.
+  @AppStorage("agentShortcutNames") var agentShortcutNames = ""
+  /// Folder passed to the hand-off script as the place to work in.
+  @AppStorage("agentWorkingDirectory") var agentWorkingDirectory = ""
+
   var audioEngineIdlePolicy: AudioEngineIdlePolicy {
     get { AudioEngineIdlePolicy(rawValue: audioEngineIdlePolicyRaw) ?? .stopWhenIdle }
     set { audioEngineIdlePolicyRaw = newValue.rawValue }

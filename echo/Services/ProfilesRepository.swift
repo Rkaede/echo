@@ -6,6 +6,17 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 actor ProfilesRepository {
     private let dbService = DatabaseService.shared
 
+    /// Every profile column, in the order `parseProfile` reads and `bindProfile` writes them.
+    private static let columns = [
+        "id", "title", "is_default", "is_enabled", "shortcut", "transcription_model",
+        "post_processing_enabled", "post_processing_prompt", "post_processing_model",
+        "icon_name", "icon_color", "created_at", "updated_at",
+        "mode", "uses_screen_context", "routing_hint", "auto_tune", "compose_instructions",
+    ]
+    private static let columnList = columns.joined(separator: ", ")
+    private static let insertSQL =
+        "INSERT INTO profiles (\(columnList)) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")));"
+
     // MARK: - Profiles CRUD
 
     func list() async -> [Profile] {
@@ -13,7 +24,7 @@ actor ProfilesRepository {
               let db = dbConn.opaquePointer else { return [] }
         var stmt: OpaquePointer?
         var profiles: [Profile] = []
-        let sql = "SELECT id, title, is_default, is_enabled, shortcut, transcription_model, post_processing_enabled, post_processing_prompt, post_processing_model, icon_name, icon_color, created_at, updated_at FROM profiles ORDER BY LOWER(title) ASC;"
+        let sql = "SELECT \(Self.columnList) FROM profiles ORDER BY LOWER(title) ASC;"
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
             while sqlite3_step(stmt) == SQLITE_ROW {
                 if let p = parseProfile(stmt) { profiles.append(p) }
@@ -27,7 +38,7 @@ actor ProfilesRepository {
         guard let dbConn = await dbService.connection(),
               let db = dbConn.opaquePointer else { return nil }
         var stmt: OpaquePointer?
-        let sql = "SELECT id, title, is_default, is_enabled, shortcut, transcription_model, post_processing_enabled, post_processing_prompt, post_processing_model, icon_name, icon_color, created_at, updated_at FROM profiles WHERE id = ? LIMIT 1;"
+        let sql = "SELECT \(Self.columnList) FROM profiles WHERE id = ? LIMIT 1;"
         var profile: Profile?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
             sqlite3_bind_text(stmt, 1, (id as NSString).utf8String, -1, SQLITE_TRANSIENT)
@@ -43,7 +54,7 @@ actor ProfilesRepository {
         guard let dbConn = await dbService.connection(),
               let db = dbConn.opaquePointer else { return nil }
         var stmt: OpaquePointer?
-        let sql = "SELECT id, title, is_default, is_enabled, shortcut, transcription_model, post_processing_enabled, post_processing_prompt, post_processing_model, icon_name, icon_color, created_at, updated_at FROM profiles WHERE is_default = 1 LIMIT 1;"
+        let sql = "SELECT \(Self.columnList) FROM profiles WHERE is_default = 1 LIMIT 1;"
         var profile: Profile?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
             if sqlite3_step(stmt) == SQLITE_ROW {
@@ -57,12 +68,8 @@ actor ProfilesRepository {
     func create(_ data: Profile) async throws -> Profile {
         guard let dbConn = await dbService.connection(),
               let db = dbConn.opaquePointer else { return data }
-        let sql = """
-            INSERT INTO profiles (id, title, is_default, is_enabled, shortcut, transcription_model, post_processing_enabled, post_processing_prompt, post_processing_model, icon_name, icon_color, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-        """
         var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+        if sqlite3_prepare_v2(db, Self.insertSQL, -1, &stmt, nil) == SQLITE_OK {
             bindProfile(stmt, data)
             let rc = sqlite3_step(stmt)
             sqlite3_finalize(stmt)
@@ -81,7 +88,7 @@ actor ProfilesRepository {
         guard let dbConn = await dbService.connection(),
               let db = dbConn.opaquePointer else { return patch }
         let sql = """
-            UPDATE profiles SET title = ?, is_default = ?, is_enabled = ?, shortcut = ?, transcription_model = ?, post_processing_enabled = ?, post_processing_prompt = ?, post_processing_model = ?, icon_name = ?, icon_color = ?, updated_at = ? WHERE id = ?;
+            UPDATE profiles SET title = ?, is_default = ?, is_enabled = ?, shortcut = ?, transcription_model = ?, post_processing_enabled = ?, post_processing_prompt = ?, post_processing_model = ?, icon_name = ?, icon_color = ?, updated_at = ?, mode = ?, uses_screen_context = ?, routing_hint = ?, auto_tune = ?, compose_instructions = ? WHERE id = ?;
         """
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
@@ -96,7 +103,12 @@ actor ProfilesRepository {
             if let ic = patch.iconName { sqlite3_bind_text(stmt, 9, (ic as NSString).utf8String, -1, SQLITE_TRANSIENT) } else { sqlite3_bind_null(stmt, 9) }
             if let co = patch.iconColor { sqlite3_bind_text(stmt, 10, (co as NSString).utf8String, -1, SQLITE_TRANSIENT) } else { sqlite3_bind_null(stmt, 10) }
             sqlite3_bind_double(stmt, 11, patch.updatedAt.timeIntervalSince1970)
-            sqlite3_bind_text(stmt, 12, (id as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 12, (patch.mode.rawValue as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int(stmt, 13, patch.usesScreenContext ? 1 : 0)
+            sqlite3_bind_text(stmt, 14, (patch.routingHint as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int(stmt, 15, patch.autoTuneEnabled ? 1 : 0)
+            sqlite3_bind_text(stmt, 16, (patch.composeInstructions as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 17, (id as NSString).utf8String, -1, SQLITE_TRANSIENT)
             let rc = sqlite3_step(stmt)
             sqlite3_finalize(stmt)
             if rc == SQLITE_DONE {
@@ -167,14 +179,9 @@ actor ProfilesRepository {
 
         guard encounteredError == nil else { return }
 
-        let insertSQL = """
-            INSERT INTO profiles (id, title, is_default, is_enabled, shortcut, transcription_model, post_processing_enabled, post_processing_prompt, post_processing_model, icon_name, icon_color, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-        """
-
         for profile in seeds {
             var stmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil) == SQLITE_OK {
+            if sqlite3_prepare_v2(db, Self.insertSQL, -1, &stmt, nil) == SQLITE_OK {
                 bindProfile(stmt, profile)
                 let rc = sqlite3_step(stmt)
                 if rc != SQLITE_DONE {
@@ -264,7 +271,7 @@ actor ProfilesRepository {
               let db = dbConn.opaquePointer else { return nil }
         var stmt: OpaquePointer?
         let sql = """
-            SELECT p.id, p.title, p.is_default, p.is_enabled, p.shortcut, p.transcription_model, p.post_processing_enabled, p.post_processing_prompt, p.post_processing_model, p.icon_name, p.icon_color, p.created_at, p.updated_at
+            SELECT \(Self.columns.map { "p." + $0 }.joined(separator: ", "))
             FROM profiles p
             JOIN profile_apps a ON a.profile_id = p.id
             WHERE a.app_bundle_id = ?
@@ -312,7 +319,12 @@ actor ProfilesRepository {
         }()
         let created = Date(timeIntervalSince1970: sqlite3_column_double(s, 11))
         let updated = Date(timeIntervalSince1970: sqlite3_column_double(s, 12))
-        return Profile(id: id, title: title, isDefault: isDefault, isEnabled: isEnabled, shortcut: shortcut, transcriptionModel: model, postProcessingEnabled: postEnabled, postProcessingPrompt: prompt, postProcessingModel: postProcessingModel, iconName: iconName, iconColor: iconColor, createdAt: created, updatedAt: updated)
+        let mode = sqlite3_column_text(s, 13).flatMap { ProfileMode(rawValue: String(cString: $0)) } ?? .dictate
+        let usesScreenContext = sqlite3_column_int(s, 14) == 1
+        let routingHint = sqlite3_column_text(s, 15).map { String(cString: $0) } ?? ""
+        let autoTune = sqlite3_column_int(s, 16) == 1
+        let composeInstructions = sqlite3_column_text(s, 17).map { String(cString: $0) } ?? ""
+        return Profile(id: id, title: title, isDefault: isDefault, isEnabled: isEnabled, shortcut: shortcut, transcriptionModel: model, postProcessingEnabled: postEnabled, postProcessingPrompt: prompt, postProcessingModel: postProcessingModel, iconName: iconName, iconColor: iconColor, createdAt: created, updatedAt: updated, mode: mode, usesScreenContext: usesScreenContext, routingHint: routingHint, autoTuneEnabled: autoTune, composeInstructions: composeInstructions)
     }
 
     private func bindProfile(_ stmt: OpaquePointer?, _ p: Profile) {
@@ -330,6 +342,11 @@ actor ProfilesRepository {
         if let co = p.iconColor { sqlite3_bind_text(s, 11, (co as NSString).utf8String, -1, SQLITE_TRANSIENT) } else { sqlite3_bind_null(s, 11) }
         sqlite3_bind_double(s, 12, p.createdAt.timeIntervalSince1970)
         sqlite3_bind_double(s, 13, p.updatedAt.timeIntervalSince1970)
+        sqlite3_bind_text(s, 14, (p.mode.rawValue as NSString).utf8String, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_int(s, 15, p.usesScreenContext ? 1 : 0)
+        sqlite3_bind_text(s, 16, (p.routingHint as NSString).utf8String, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_int(s, 17, p.autoTuneEnabled ? 1 : 0)
+        sqlite3_bind_text(s, 18, (p.composeInstructions as NSString).utf8String, -1, SQLITE_TRANSIENT)
     }
 
     private func ensureSingleDefault(id: String) async throws {

@@ -103,6 +103,39 @@ class APIClient {
     return try Self.chatContent(from: data)
   }
 
+  /// A chat completion with free-form messages, for the assistant features: tool calls, tool
+  /// results and JSON replies, which `ChatMessage` cannot express. `body` holds every request
+  /// field but the model (`messages`, and `tools`, `response_format` or `max_tokens` as needed).
+  func chat(
+    model: AssistantModelOption,
+    apiKey: String,
+    body: [String: Any],
+    timeout: TimeInterval = 120
+  ) async throws -> ChatReply {
+    var request = URLRequest(url: model.provider.chatURL)
+    request.httpMethod = "POST"
+    request.timeoutInterval = timeout
+    request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    for (header, value) in model.provider.additionalHeaders {
+      request.setValue(value, forHTTPHeaderField: header)
+    }
+    var payload: [String: Any] = ["model": model.apiModel, "stream": false]
+    payload.merge(model.requestOptions) { _, option in option }
+    payload.merge(body) { _, field in field }
+    request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard let httpResponse = response as? HTTPURLResponse else {
+      throw APIError.invalidResponse
+    }
+    guard httpResponse.statusCode == 200 else {
+      let errorMessage = String(data: data, encoding: .utf8) ?? "Unknown error"
+      throw APIError.httpError(statusCode: httpResponse.statusCode, message: errorMessage)
+    }
+    return try ChatReply(responseBody: data)
+  }
+
   /// The reply text from a chat completion response body.
   static func chatContent(from data: Data) throws -> String {
     let chatResponse = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
@@ -150,6 +183,59 @@ class APIClient {
     ]
     body.merge(requestOptions) { _, option in option }
     return body
+  }
+}
+
+/// The first choice of a chat completion: its text, and any tools the model asked to run.
+struct ChatReply {
+  struct ToolCall: Equatable {
+    let id: String
+    let name: String
+    /// The arguments as the model wrote them: a JSON object, in a string.
+    let arguments: String
+
+    /// The arguments as a dictionary. Empty when the model sent none or they do not parse.
+    var parsedArguments: [String: Any] {
+      guard let data = arguments.data(using: .utf8),
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      else { return [:] }
+      return object
+    }
+  }
+
+  let content: String
+  let toolCalls: [ToolCall]
+  let finishReason: String?
+  /// The assistant message as received, to append to the conversation before tool results.
+  let message: [String: Any]
+
+  init(responseBody data: Data) throws {
+    guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let choice = (root["choices"] as? [[String: Any]])?.first,
+      let message = choice["message"] as? [String: Any]
+    else { throw APIError.invalidResponse }
+
+    self.message = message
+    self.content = (message["content"] as? String ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    self.finishReason = choice["finish_reason"] as? String
+    self.toolCalls = (message["tool_calls"] as? [[String: Any]] ?? []).compactMap { call in
+      guard let id = call["id"] as? String,
+        let function = call["function"] as? [String: Any],
+        let name = function["name"] as? String
+      else { return nil }
+      return ToolCall(id: id, name: name, arguments: function["arguments"] as? String ?? "{}")
+    }
+  }
+
+  /// The JSON object in the reply. Models asked for JSON sometimes wrap it in a code fence
+  /// or a sentence, so this reads from the first `{` to the last `}`.
+  func jsonObject() -> [String: Any]? {
+    guard let start = content.firstIndex(of: "{"), let end = content.lastIndex(of: "}"),
+      start < end,
+      let data = String(content[start...end]).data(using: .utf8)
+    else { return nil }
+    return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
   }
 }
 

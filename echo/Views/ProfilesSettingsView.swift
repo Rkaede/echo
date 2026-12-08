@@ -305,18 +305,7 @@ struct ProfilesSettingsView: View {
     Task {
       do {
         if isNewDraft {
-          try await service.create(
-            title: current.title,
-            transcriptionModel: current.transcriptionModel,
-            postEnabled: current.postProcessingEnabled,
-            prompt: current.postProcessingPrompt,
-            postProcessingModel: current.postProcessingModel,
-            shortcut: current.shortcut,
-            isDefault: current.isDefault,
-            isEnabled: current.isEnabled,
-            iconName: current.iconName,
-            iconColor: current.iconColor
-          )
+          try await service.create(from: current)
         } else {
           try await service.update(profile: current)
         }
@@ -341,18 +330,12 @@ struct ProfilesSettingsView: View {
   private func duplicateProfile(_ p: Profile) {
     Task {
       do {
-        try await service.create(
-          title: p.title + " Copy",
-          transcriptionModel: p.transcriptionModel,
-          postEnabled: p.postProcessingEnabled,
-          prompt: p.postProcessingPrompt,
-          postProcessingModel: p.postProcessingModel,
-          shortcut: nil,
-          isDefault: false,
-          isEnabled: p.isEnabled,
-          iconName: p.iconName,
-          iconColor: nil
-        )
+        var copy = p
+        copy.title = p.title + " Copy"
+        copy.shortcut = nil
+        copy.isDefault = false
+        copy.iconColor = nil
+        try await service.create(from: copy)
       } catch { errorMessage = error.localizedDescription }
     }
   }
@@ -449,6 +432,8 @@ private struct ProfileEditor: View {
         }
       }
 
+      ProfileModeSection(profile: $profile, settings: settings)
+
       Section("Transcription") {
         Picker("Model", selection: $profile.transcriptionModel) {
           ForEach(TranscriptionData.modelOptions, id: \.value) { model in
@@ -518,101 +503,117 @@ private struct ProfileEditor: View {
         }
       }
 
-      Section {
-        HStack {
-          Text("Post-Processing")
-            .font(.headline)
-          if profile.postProcessingEnabled {
-            HStack(spacing: 2) {
-              Image(systemName: "wand.and.sparkles")
-              Text("AI")
-            }
-            .font(.caption2)
-            .fontWeight(.semibold)
-            .foregroundColor(.purple)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.purple.opacity(0.15))
-            .clipShape(Capsule())
-          }
-          Spacer()
-        }
-        .padding(.bottom, 4)
-
-        Toggle("Enable", isOn: $profile.postProcessingEnabled)
-
-        VStack(alignment: .leading, spacing: 8) {
-          Picker("Model", selection: $profile.postProcessingModel) {
-            ForEach(postProcessingOptions, id: \.value) { option in
-              Text(pickerLabel(for: option))
-                .tag(option.value)
-                .disabled(option.disabled)
-            }
-          }
-          .pickerStyle(.menu)
-
-          if let option = selectedPostProcessingOption {
-            Text(option.description)
-              .font(.caption)
-              .foregroundColor(.secondary)
+      if profile.mode == .compose {
+        ProfileWritingSection(profile: $profile, settings: settings)
+      } else {
+        Section {
+          HStack {
+            Text("Post-Processing")
+              .font(.headline)
             if profile.postProcessingEnabled {
-              MissingKeyNote(provider: option.provider, settings: settings)
+              HStack(spacing: 2) {
+                Image(systemName: "wand.and.sparkles")
+                Text("AI")
+              }
+              .font(.caption2)
+              .fontWeight(.semibold)
+              .foregroundColor(.purple)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(Color.purple.opacity(0.15))
+              .clipShape(Capsule())
+            }
+            Spacer()
+          }
+          .padding(.bottom, 4)
+
+          Toggle("Enable", isOn: $profile.postProcessingEnabled)
+
+          VStack(alignment: .leading, spacing: 8) {
+            Picker("Model", selection: $profile.postProcessingModel) {
+              ForEach(postProcessingOptions, id: \.value) { option in
+                Text(pickerLabel(for: option))
+                  .tag(option.value)
+                  .disabled(option.disabled)
+              }
+            }
+            .pickerStyle(.menu)
+
+            if let option = selectedPostProcessingOption {
+              Text(option.description)
+                .font(.caption)
+                .foregroundColor(.secondary)
+              if profile.postProcessingEnabled {
+                MissingKeyNote(provider: option.provider, settings: settings)
+              }
             }
           }
-        }
 
-        VStack(alignment: .leading, spacing: 8) {
-          Text("Prompt")
-            .font(.subheadline)
-            .fontWeight(.medium)
-            .foregroundColor(profile.postProcessingEnabled ? .primary : .secondary)
+          VStack(alignment: .leading, spacing: 8) {
+            Text("Prompt")
+              .font(.subheadline)
+              .fontWeight(.medium)
+              .foregroundColor(profile.postProcessingEnabled ? .primary : .secondary)
 
-          TextEditor(
-            text: Binding(
-              get: { profile.postProcessingPrompt },
-              set: { v in profile.postProcessingPrompt = v }
+            TextEditor(
+              text: Binding(
+                get: { profile.postProcessingPrompt },
+                set: { v in profile.postProcessingPrompt = v }
+              )
             )
-          )
-          .focused($isPromptFocused)
-          .textEditorStyle(.plain)
-          .font(.body)
-          .frame(minHeight: 80)
-          .scrollIndicators(.never)
-          .padding(10)
-          .background(.background)
-          .clipShape(RoundedRectangle(cornerRadius: 6))
-          .overlay(
-            RoundedRectangle(cornerRadius: 6)
-              .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
-          )
-          .allowsHitTesting(profile.postProcessingEnabled)
-          .opacity(profile.postProcessingEnabled ? 1 : 0.55)
+            .focused($isPromptFocused)
+            .textEditorStyle(.plain)
+            .font(.body)
+            .frame(minHeight: 80)
+            .scrollIndicators(.never)
+            .padding(10)
+            .background(.background)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+              RoundedRectangle(cornerRadius: 6)
+                .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+            )
+            .allowsHitTesting(profile.postProcessingEnabled)
+            .opacity(profile.postProcessingEnabled ? 1 : 0.55)
+
+            Text(
+              "Sent as system instructions with the transcript as the user message. Include {{TRANSCRIPTION}} to embed the transcript inline instead."
+            )
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .onChange(of: profile.postProcessingEnabled) { _, enabled in
+            if !enabled {
+              isPromptFocused = false
+            } else {
+              let trimmed = profile.postProcessingModel.trimmingCharacters(
+                in: .whitespacesAndNewlines)
+              if trimmed.isEmpty || !postProcessingOptions.contains(where: { $0.value == trimmed }) {
+                profile.postProcessingModel = PostProcessingModelOption.defaultOption(
+                  hasGroqKey: settings.hasAPIKey,
+                  hasOpenRouterKey: settings.hasOpenRouterAPIKey
+                ).value
+              }
+            }
+          }
+
+          Toggle("Use what is on screen", isOn: $profile.usesScreenContext)
+            .disabled(!profile.postProcessingEnabled)
 
           Text(
-            "Sent as system instructions with the transcript as the user message. Include {{TRANSCRIPTION}} to embed the transcript inline instead."
+            "Shows the clean-up model the window you are dictating into, so names and terms are spelt the way they appear there."
           )
           .font(.caption)
           .foregroundColor(.secondary)
           .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onChange(of: profile.postProcessingEnabled) { _, enabled in
-          if !enabled {
-            isPromptFocused = false
-          } else {
-            let trimmed = profile.postProcessingModel.trimmingCharacters(
-              in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || !postProcessingOptions.contains(where: { $0.value == trimmed }) {
-              profile.postProcessingModel = PostProcessingModelOption.defaultOption(
-                hasGroqKey: settings.hasAPIKey,
-                hasOpenRouterKey: settings.hasOpenRouterAPIKey
-              ).value
-            }
-          }
-        }
+        .padding(.vertical, 2)
       }
-      .padding(.vertical, 2)
 
-      if profile.postProcessingEnabled && !isNewDraft {
+      if profile.mode == .dictate && profile.postProcessingEnabled && !isNewDraft {
+        ProfileTuningSection(profile: $profile, settings: settings)
+
         Section {
           VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 16) {
@@ -714,16 +715,13 @@ private struct ProfileEditor: View {
 }
 
 /// Warns when the selected model's provider has no API key saved.
-private struct MissingKeyNote: View {
+struct MissingKeyNote: View {
   let provider: APIProvider
   @ObservedObject var settings: SettingsManager
 
   var body: some View {
     if settings.apiKey(for: provider).isEmpty {
-      Label("Add your \(provider.displayName) API key in Providers settings to use this model.",
-            systemImage: "exclamationmark.triangle.fill")
-        .font(.caption)
-        .foregroundColor(.orange)
+      SettingsWarning("Add your \(provider.displayName) API key in Providers settings to use this model.")
     }
   }
 }

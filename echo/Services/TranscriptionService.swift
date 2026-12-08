@@ -16,6 +16,10 @@ class TranscriptionService: ObservableObject {
   private let historyManager = HistoryManager.shared
   private let soundManager = SoundManager.shared
   private let notesModeService = NotesModeService.shared
+  private let composeService = ComposeService.shared
+  private let draftSession = DraftSession.shared
+  private let agentService = AgentService.shared
+  private let editObserver = EditObserver.shared
   private let loggerCategory = "TranscriptionService"
 
   private var isCancelled = false
@@ -24,6 +28,13 @@ class TranscriptionService: ObservableObject {
 
   private var recordingStartTime: Date?
   private var transcriptionStartTime: Date?
+
+  /// What was on screen when the recording started, read while the user speaks.
+  private var screenContextTask: Task<ScreenContext?, Never>?
+  /// Picks the profile from the screen while the user speaks (`ProfileRouter`).
+  private var routingTask: Task<Void, Never>?
+  /// Set when a profile was picked for this dictation, to put the user's own choice back.
+  private var routedProfile: (from: String, to: String)?
 
   init(appState: AppState) {
     // The waveform reads mic levels straight from AudioLevelMeter, so nothing is forwarded
@@ -44,8 +55,11 @@ class TranscriptionService: ObservableObject {
   /// yield this long to let the overlay render the new status before the stall.
   nonisolated static let overlayRenderYieldNanoseconds: UInt64 = 16_000_000
 
+  /// - Parameter pickProfile: the recording was started with fn rather than a profile's own
+  ///   shortcut, so Echo may choose the profile from what is on screen.
   func startRecording(
     mode: RecordingMode = .toggle,
+    pickProfile: Bool = false,
     shouldPlayStartSound: () -> Bool = { true }
   ) async -> TranscriptionServiceResult {
     log("------------------------------------------------------", category: loggerCategory, level: .info)
@@ -65,6 +79,10 @@ class TranscriptionService: ObservableObject {
     // Update status immediately so animation starts before any blocking work
     appState.updateStatus(.initiatingRecording)
     appState.transcriptionText = ""
+
+    // The user has moved on from whatever was pasted last.
+    editObserver.stop()
+    beginReadingScreen(pickProfile: pickProfile)
 
     // Give the overlay a frame to render "Preparing mic..." before the blocking mic start
     try? await Task.sleep(nanoseconds: Self.overlayRenderYieldNanoseconds)
@@ -159,6 +177,14 @@ class TranscriptionService: ObservableObject {
   }
 
   func stopRecordingAndTranscribe() async -> TranscriptionServiceResult {
+    let result = await stopAndTranscribe()
+    // A profile picked from the screen applies to this dictation only.
+    endRouting()
+    screenContextTask = nil
+    return result
+  }
+
+  private func stopAndTranscribe() async -> TranscriptionServiceResult {
     log("Stopping recording", category: loggerCategory, level: .info)
     // Capture the destination before stopping the mic or awaiting the network. Later
     // app switches must not send the transcript into an unrelated application.
@@ -223,9 +249,12 @@ class TranscriptionService: ObservableObject {
     log("Paste target: \(targetApp?.bundleIdentifier ?? "unknown"), PID: \(targetProcessIdentifier ?? -1)",
         category: loggerCategory, level: .info)
 
+    // The profile decides the transcription model, so a pick still on its way is waited for.
+    await finishRouting()
+
     return await startPipeline(
       audioFileURL: audioFileURL, recordingDuration: recordingDuration, activeApp: activeApp,
-      targetProcessIdentifier: targetProcessIdentifier)
+      targetProcessIdentifier: targetProcessIdentifier, contextTask: screenContextTask)
   }
 
   /// Transcribes the most recent failed recording again, using the active profile, and
@@ -279,6 +308,7 @@ class TranscriptionService: ObservableObject {
     recordingDuration: TimeInterval,
     activeApp: String?,
     targetProcessIdentifier: pid_t?,
+    contextTask: Task<ScreenContext?, Never>? = nil,
     retrying: Bool = false
   ) async -> TranscriptionServiceResult {
     let token = UUID()
@@ -291,6 +321,7 @@ class TranscriptionService: ObservableObject {
         recordingDuration: recordingDuration,
         activeApp: activeApp,
         targetProcessIdentifier: targetProcessIdentifier,
+        contextTask: contextTask,
         token: token,
         retrying: retrying
       )
@@ -353,8 +384,126 @@ class TranscriptionService: ObservableObject {
 
     // A screenshot captured for this recording will never get a transcription
     notesModeService.discardPendingScreenshot()
+    endRouting()
+    screenContextTask = nil
 
     return .success(())
+  }
+
+  // MARK: - Screen context and profile picking
+
+  /// Starts reading the focused window when a feature that uses it is on, so the text is
+  /// ready by the time the user stops speaking. Nothing is read otherwise.
+  private func beginReadingScreen(pickProfile: Bool) {
+    endRouting()
+    screenContextTask = nil
+    // Notes mode pastes nothing, and a draft on screen already has its context.
+    guard !notesModeService.isActive, !draftSession.takesSteer else { return }
+
+    let profiles = profilesService.profiles.filter(\.isEnabled)
+    let picksProfile =
+      pickProfile && settingsManager.autoPickProfile
+      && profiles.contains {
+        !$0.routingHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      }
+    let readsScreen =
+      picksProfile || settingsManager.agentsEnabled
+      || profiles.contains {
+        $0.mode == .compose || ($0.usesScreenContext && $0.postProcessingEnabled)
+      }
+    guard readsScreen else { return }
+
+    let app = NSWorkspace.shared.frontmostApplication
+    let contextTask = Task { await ScreenContextService.capture(app: app) }
+    screenContextTask = contextTask
+    guard picksProfile, let startProfileID = profilesService.activeProfile?.id else { return }
+
+    routingTask = Task { [weak self] in
+      guard let self, let context = await contextTask.value, !Task.isCancelled else { return }
+      let picked = await ProfileRouter.pick(
+        for: context, profiles: self.profilesService.profiles, settings: self.settingsManager)
+      // A profile the user chose by hand while speaking stays.
+      guard let picked, !Task.isCancelled, picked != startProfileID,
+        self.profilesService.activeProfile?.id == startProfileID
+      else { return }
+      self.profilesService.activateProfile(id: picked)
+      guard let profile = self.profilesService.activeProfile, profile.id == picked else { return }
+      self.routedProfile = (startProfileID, picked)
+      self.appState.showProfileSwitch(profile)
+      log("Picked profile '\(profile.title)' from the screen", category: self.loggerCategory, level: .info)
+    }
+  }
+
+  /// How long a recording waits, once stopped, for a profile pick that is still running.
+  nonisolated static let routingGraceNanoseconds: UInt64 = 700_000_000
+
+  /// Gives a profile pick a moment to finish, then stops waiting for it.
+  private func finishRouting() async {
+    guard let task = routingTask else { return }
+    let deadline = Task {
+      try? await Task.sleep(nanoseconds: Self.routingGraceNanoseconds)
+      task.cancel()
+    }
+    await task.value
+    deadline.cancel()
+    routingTask = nil
+  }
+
+  /// Stops any profile pick and puts back the profile the user had, unless they have
+  /// changed it themselves since.
+  private func endRouting() {
+    routingTask?.cancel()
+    routingTask = nil
+    guard let routed = routedProfile else { return }
+    routedProfile = nil
+    if profilesService.activeProfile?.id == routed.to {
+      profilesService.activateProfile(id: routed.from)
+    }
+  }
+
+  // MARK: - Draft steers and agents
+
+  /// Applies what was said to the draft on screen.
+  private func steerDraft(
+    with spoken: String, shouldContinue: () -> Bool
+  ) async -> TranscriptionServiceResult {
+    if case .revise = DraftSteer.interpret(spoken) {
+      appState.updateStatus(.postProcessing, label: "Redrafting")
+    }
+    let result = await draftSession.steer(with: spoken)
+    guard shouldContinue() else { return .success(()) }
+    switch result {
+    case .pasted:
+      appState.updateStatus(.inserted)
+    case .revised, .dismissed:
+      // The draft panel shows what happened.
+      appState.finishQuietly()
+    case .failed(let message):
+      appState.setError(message, title: "Draft not changed")
+    }
+    return .success(())
+  }
+
+  /// Hands a spoken task to a background agent.
+  private func startAgent(
+    task: String, context: ScreenContext?, activeApp: String?, targetProcessIdentifier: pid_t?
+  ) -> TranscriptionServiceResult {
+    guard !task.isEmpty else {
+      // The keyword on its own: nothing to do, and nothing is pasted.
+      appState.updateStatus(.noSpeechDetected, label: "No task heard")
+      return .success(())
+    }
+    do {
+      try agentService.start(
+        request: task, context: context, targetProcessIdentifier: targetProcessIdentifier,
+        applicationName: activeApp)
+      soundManager.playTranscriptionCompleteSound()
+      appState.updateStatus(.inserted, label: "Agent started")
+      return .success(())
+    } catch {
+      appState.setError(error.localizedDescription, title: "Agent not started")
+      return .failure(.assistantFailed(error.localizedDescription))
+    }
   }
 
   // MARK: - Private Methods
@@ -364,6 +513,7 @@ class TranscriptionService: ObservableObject {
     recordingDuration: TimeInterval,
     activeApp: String?,
     targetProcessIdentifier: pid_t?,
+    contextTask: Task<ScreenContext?, Never>? = nil,
     token: UUID,
     retrying: Bool = false
   ) async -> TranscriptionServiceResult {
@@ -461,10 +611,35 @@ class TranscriptionService: ObservableObject {
 
       appState.transcriptionText = transcribedText
 
+      // What to do with the words: paste them, write from them, change the draft on screen,
+      // or hand them to an agent.
+      let profile = profilesService.activeProfile
+      let route = DictationRoute.decide(
+        transcript: transcribedText,
+        notesModeActive: notesModeService.isActive,
+        draftShowing: draftSession.takesSteer,
+        agentKeyword: settingsManager.agentsEnabled ? settingsManager.agentKeyword : nil,
+        profileMode: profile?.mode ?? .dictate)
+
+      // What was on screen, for the routes that use it. It was read while the user spoke.
+      let usesScreen: Bool
+      switch route {
+      case .agent, .compose:
+        usesScreen = true
+      case .dictate:
+        usesScreen = profile?.usesScreenContext == true && profile?.postProcessingEnabled == true
+      case .notes, .steer:
+        usesScreen = false
+      }
+      let screenContext = usesScreen ? await contextTask?.value : nil
+      let contextBlock = screenContext?.promptBlock()
+
       // Save successful transcription to history if enabled. The cleaned text is added to
       // the same row after post-processing.
       var historySave: (id: UUID, task: Task<Bool, Never>)?
-      if !transcribedText.isEmpty && settingsManager.enableHistory {
+      if let historyKind = route.historyKind, !transcribedText.isEmpty,
+        settingsManager.enableHistory
+      {
         log("Preparing to save transcription to history", category: loggerCategory, level: .debug)
 
         // Generate ID for this history entry
@@ -501,8 +676,11 @@ class TranscriptionService: ObservableObject {
           totalNetworkTime: totalNetworkTime,
           groqProcessingTime: totalTime - legacyUploadTime,  // Server processing time
           totalTranscriptionTime: totalTime,
-          profileId: profilesService.activeProfile?.id,
-          requestedModel: requestedModel
+          profileId: profile?.id,
+          requestedModel: requestedModel,
+          kind: historyKind,
+          // Kept so prompt tuning can replay the clean-up exactly as it ran.
+          screenContext: route == .dictate ? contextBlock : nil
         )
 
         historySave = (historyEntryId, historyManager.saveTranscription(historyEntry))
@@ -531,38 +709,76 @@ class TranscriptionService: ObservableObject {
 
       var finalText = transcribedText
 
-      // Optional post-processing based on active profile
-      if let profile = profilesService.activeProfile, profile.postProcessingEnabled,
-        !transcribedText.isEmpty
-      {
-        appState.updateStatus(.postProcessing)
-        let ppModel = PostProcessingModelOption.resolve(
-          profile.postProcessingModel,
-          hasGroqKey: settingsManager.hasAPIKey(for: .groq),
-          hasOpenRouterKey: settingsManager.hasAPIKey(for: .openRouter)
-        ).value
-        let cleanupStart = Date()
+      switch route {
+      case .steer:
+        return await steerDraft(with: transcribedText) { shouldContinue(stage: "draft steer") }
+
+      case .agent(let task):
+        return startAgent(
+          task: task, context: screenContext, activeApp: activeApp,
+          targetProcessIdentifier: targetProcessIdentifier)
+
+      case .compose:
+        // The words are an instruction. Echo writes what they ask for and pastes that.
+        appState.updateStatus(.postProcessing, label: "Writing")
+        let writingStart = Date()
         do {
-          let processed = try await postProcessor.processText(
-            transcribedText, promptTemplate: profile.postProcessingPrompt,
-            postProcessingModel: ppModel)
-          if shouldContinue(stage: "post-processing") {
-            finalText = processed
-            appState.transcriptionText = processed
-            if let historySave {
-              historyManager.savePostProcessing(
-                id: historySave.id, text: processed, model: ppModel,
-                duration: Date().timeIntervalSince(cleanupStart), after: historySave.task)
-            }
+          let written = try await composeService.write(
+            instruction: transcribedText, context: screenContext,
+            extraInstructions: profile?.composeInstructions ?? "")
+          guard shouldContinue(stage: "writing") else { return .success(()) }
+          finalText = written.text
+          appState.transcriptionText = written.text
+          if let historySave {
+            historyManager.savePostProcessing(
+              id: historySave.id, text: written.text, model: written.model,
+              duration: Date().timeIntervalSince(writingStart), after: historySave.task)
           }
         } catch {
-          log("Post-processing failed: \(error)", category: loggerCategory, level: .warning)
-          // Fall back to raw text; proceed without blocking. Statistics counts the failure,
-          // unless the dictation was cancelled.
-          if let historySave, !(error is CancellationError), shouldContinue(stage: "post-processing failure") {
-            historyManager.savePostProcessing(
-              id: historySave.id, text: nil, model: ppModel,
-              duration: Date().timeIntervalSince(cleanupStart), after: historySave.task)
+          guard !(error is CancellationError), shouldContinue(stage: "writing failure") else {
+            return .success(())
+          }
+          log("Writing failed: \(error)", category: loggerCategory, level: .warning)
+          // Pasting the instruction itself ("tell her Thursday works") would be worse than
+          // pasting nothing.
+          appState.setError(
+            "Echo could not write that: \(error.localizedDescription)",
+            recoveryHint: "Nothing was pasted", title: "Writing failed")
+          return .failure(.assistantFailed(error.localizedDescription))
+        }
+
+      case .notes, .dictate:
+        // Optional post-processing based on active profile
+        if let profile, profile.postProcessingEnabled, !transcribedText.isEmpty {
+          appState.updateStatus(.postProcessing)
+          let ppModel = PostProcessingModelOption.resolve(
+            profile.postProcessingModel,
+            hasGroqKey: settingsManager.hasAPIKey(for: .groq),
+            hasOpenRouterKey: settingsManager.hasAPIKey(for: .openRouter)
+          ).value
+          let cleanupStart = Date()
+          do {
+            let processed = try await postProcessor.processText(
+              transcribedText, promptTemplate: profile.postProcessingPrompt,
+              postProcessingModel: ppModel, context: contextBlock)
+            if shouldContinue(stage: "post-processing") {
+              finalText = processed
+              appState.transcriptionText = processed
+              if let historySave {
+                historyManager.savePostProcessing(
+                  id: historySave.id, text: processed, model: ppModel,
+                  duration: Date().timeIntervalSince(cleanupStart), after: historySave.task)
+              }
+            }
+          } catch {
+            log("Post-processing failed: \(error)", category: loggerCategory, level: .warning)
+            // Fall back to raw text; proceed without blocking. Statistics counts the failure,
+            // unless the dictation was cancelled.
+            if let historySave, !(error is CancellationError), shouldContinue(stage: "post-processing failure") {
+              historyManager.savePostProcessing(
+                id: historySave.id, text: nil, model: ppModel,
+                duration: Date().timeIntervalSince(cleanupStart), after: historySave.task)
+            }
           }
         }
       }
@@ -585,6 +801,12 @@ class TranscriptionService: ObservableObject {
           switch outcome {
           case .posted:
             soundManager.playTranscriptionCompleteSound()
+            // See whether the user keeps the text or corrects it (`EditObserver`).
+            if settingsManager.learnFromEdits, let historySave, let targetProcessIdentifier {
+              editObserver.observe(
+                historyID: historySave.id, pasted: finalText, pid: targetProcessIdentifier,
+                after: historySave.task)
+            }
           case .cancelled:
             return .success(())
           case .failed(let failure, let copied):
@@ -838,6 +1060,8 @@ enum TranscriptionError: LocalizedError {
   case recordingStopFailed
   case transcriptionFailed(Error)
   case autoPasteFailed(String)
+  /// Writing for the user or starting an agent failed. Carries the message shown.
+  case assistantFailed(String)
 
   var errorDescription: String? {
     switch self {
@@ -852,6 +1076,8 @@ enum TranscriptionError: LocalizedError {
     case .transcriptionFailed(let error):
       return "Transcription failed: \(error.localizedDescription)"
     case .autoPasteFailed(let message):
+      return message
+    case .assistantFailed(let message):
       return message
     }
   }

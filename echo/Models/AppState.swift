@@ -66,6 +66,14 @@ class AppState: ObservableObject {
     @Published var showingProfileName: String? = nil
     @Published var showingProfileIconName: String? = nil
     @Published var showingProfileColorToken: String? = nil
+    /// Replaces the overlay's text for one status, e.g. "Writing" while Echo writes a reply.
+    @Published private(set) var statusLabel: String? = nil
+    private var statusLabelStatus: RecordingStatus?
+
+    /// The label to show, if one was set for the current status.
+    var activeStatusLabel: String? {
+        status == statusLabelStatus ? statusLabel : nil
+    }
 
     private var confirmationTimeoutTask: Task<Void, Never>?
     private var statusResetTask: Task<Void, Never>?
@@ -74,7 +82,7 @@ class AppState: ObservableObject {
 
     init() {}
     
-    func updateStatus(_ newStatus: RecordingStatus) {
+    func updateStatus(_ newStatus: RecordingStatus, label: String? = nil) {
         // Prevent stale async updates from overwriting cancelled state, but allow a new recording session.
         if status == .cancelled && newStatus != .idle && newStatus != .initiatingRecording {
             log("Ignoring state change from cancelled to \(newStatus)", category: loggerCategory, level: .debug)
@@ -101,6 +109,8 @@ class AppState: ObservableObject {
         statusResetTask = nil
 
         log("Status changing from \(status) to \(newStatus)", category: loggerCategory, level: .info)
+        statusLabel = label
+        statusLabelStatus = label == nil ? nil : newStatus
         status = newStatus
 
         // Auto-dismiss transient statuses only if they are still active when the delay ends.
@@ -190,6 +200,13 @@ class AppState: ObservableObject {
         }
 
         _previousStatusBeforeConfirmation = nil
+    }
+
+    /// Ends a dictation without a closing status, for when something else on screen already
+    /// shows the result.
+    func finishQuietly() {
+        updateStatus(.idle)
+        recordingMode = nil
     }
 
     func setRecordingMode(_ mode: RecordingMode) {

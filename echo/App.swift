@@ -11,6 +11,7 @@ struct EchoApp: App {
   @StateObject private var settings = SettingsManager.shared
   @StateObject private var notesModeService = NotesModeService.shared
   @StateObject private var failedRecordings = FailedRecordingStore.shared
+  @StateObject private var agentStore = AgentStore.shared
   @StateObject private var updateManager: UpdateManager
   #if DEBUG
   /// Changed by the debug menu to give the onboarding window a fresh view, so it restarts at
@@ -86,6 +87,12 @@ struct EchoApp: App {
         openHistoryWindow()
       }
 
+      if settings.agentsEnabled {
+        Button(agentsMenuTitle) {
+          AgentsWindowController.shared.show()
+        }
+      }
+
       Button("Settings...") {
         openSettingsWindow()
       }
@@ -129,6 +136,12 @@ struct EchoApp: App {
       }
       .keyboardShortcut("q", modifiers: .command)
     }
+  }
+
+  /// The Agents menu item, with how many are working when any are.
+  private var agentsMenuTitle: String {
+    let running = agentStore.runningCount
+    return running == 0 ? "Agents..." : "Agents (\(running) running)..."
   }
 
   // The global shortcut is handled by GlobalShortcutMonitor; this only shows it in the menu.

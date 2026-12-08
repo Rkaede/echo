@@ -15,6 +15,8 @@ struct OverlayView: View {
   let errorCategory: ErrorCategory?
   let errorRecoveryHint: String?
   let errorTitle: String?
+  /// Replaces the status text, e.g. "Writing".
+  let statusLabel: String?
   /// Set while notes mode is on. Recordings show their usual status; in between, the
   /// pill shows the mode and a button to stop it.
   let notesMode: OverlayNotesMode?
@@ -28,6 +30,7 @@ struct OverlayView: View {
     errorCategory: ErrorCategory? = nil,
     errorRecoveryHint: String? = nil,
     errorTitle: String? = nil,
+    statusLabel: String? = nil,
     notesMode: OverlayNotesMode? = nil
   ) {
     self.status = status
@@ -38,6 +41,7 @@ struct OverlayView: View {
     self.errorCategory = errorCategory
     self.errorRecoveryHint = errorRecoveryHint
     self.errorTitle = errorTitle
+    self.statusLabel = statusLabel
     self.notesMode = notesMode
   }
 
@@ -219,7 +223,8 @@ struct OverlayView: View {
     OverlayPresentation.displayText(
       status: status,
       showingProfileName: showingProfileName,
-      currentInputDevice: currentInputDevice
+      currentInputDevice: currentInputDevice,
+      statusLabel: statusLabel
     )
   }
 
