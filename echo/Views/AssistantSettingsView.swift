@@ -322,18 +322,25 @@ struct AssistantSettingsView: View {
 
   // MARK: - Shared pieces
 
-  /// A model menu, with a warning under it when the chosen model's provider has no key.
+  /// A model menu, with a warning under it when no saved key reaches the chosen model. Each
+  /// model is labelled with the provider it will be called through: Claude uses an Anthropic
+  /// key when there is one, otherwise OpenRouter.
   @ViewBuilder
   private func modelPicker(_ title: String, selection: Binding<String>) -> some View {
+    let keys = settings.providersWithKeys
     Picker(title, selection: selection) {
       ForEach(AssistantModelOption.allOptions) { option in
-        Text("\(option.label) · \(option.provider.displayName)").tag(option.value)
+        let provider = (AssistantModelOption.route(option.value, keys: keys) ?? option).provider
+        Text("\(option.label) · \(provider.displayName)").tag(option.value)
       }
     }
     .pickerStyle(.menu)
 
-    if let option = AssistantModelOption.allOptions.first(where: { $0.value == selection.wrappedValue }) {
-      MissingKeyNote(provider: option.provider, settings: settings)
+    let providers = AssistantModelOption.providers(for: selection.wrappedValue)
+    if !providers.isEmpty, AssistantModelOption.route(selection.wrappedValue, keys: keys) == nil {
+      SettingsWarning(
+        "Add your \(providers.map(\.displayName).formatted(.list(type: .or))) API key in Providers settings to use this model."
+      )
     }
   }
 }

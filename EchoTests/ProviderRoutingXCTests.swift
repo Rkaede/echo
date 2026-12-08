@@ -265,10 +265,14 @@ final class ProviderRoutingXCTests: XCTestCase {
 
   func testProviderEndpoints() {
     XCTAssertEqual(
-      APIProvider.groq.transcriptionURL.absoluteString,
+      APIProvider.groq.transcriptionURL?.absoluteString,
       "https://api.groq.com/openai/v1/audio/transcriptions")
     XCTAssertEqual(
       APIProvider.openRouter.chatURL.absoluteString,
       "https://openrouter.ai/api/v1/chat/completions")
+    // Anthropic has no speech-to-text, and takes its key in its own header.
+    XCTAssertNil(APIProvider.anthropic.transcriptionURL)
+    XCTAssertEqual(APIProvider.anthropic.authorizationHeader("sk-ant-test").field, "x-api-key")
+    XCTAssertEqual(APIProvider.groq.authorizationHeader("gsk").value, "Bearer gsk")
   }
 }

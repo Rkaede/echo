@@ -176,28 +176,39 @@ final class AgentService {
       ["role": "system", "content": AgentPrompt.system()],
       ["role": "user", "content": AgentPrompt.task(request, context: context)],
     ]
-    // OpenRouter runs web search on its side. Groq's models take only the tools defined here.
-    var webSearch = settings.agentWebSearch && model.provider == .openRouter
+    // OpenRouter and Anthropic run web search on their side. Groq's models take only the
+    // tools defined here.
+    var webSearch = settings.agentWebSearch && model.provider != .groq
+    // Decided once and kept for the whole task. Anthropic ties a reply's thinking to the tool
+    // list it was given, and a setting changed mid-task should not change a running agent.
+    var offered = tools.definitions(webSearch: webSearch)
+    // Anthropic filters search results in a container that later requests have to name.
+    var container: String?
 
     for turn in 0..<Self.maxTurns {
       try Task.checkCancellation()
       let reply: ChatReply
       do {
         reply = try await chat(
-          model: model, apiKey: apiKey, messages: messages,
-          tools: tools.definitions(webSearch: webSearch))
+          model: model, apiKey: apiKey, messages: messages, tools: offered, container: container)
       } catch APIError.httpError(let status, let message) where status == 400 && webSearch && turn == 0 {
         // The provider turned down the search tool. Carry on with the rest.
         log(
           "Web search was refused (\(message.prefix(200))); continuing without it",
           category: loggerCategory, level: .warning)
         webSearch = false
+        offered = tools.definitions(webSearch: false)
         reply = try await chat(
-          model: model, apiKey: apiKey, messages: messages,
-          tools: tools.definitions(webSearch: false))
+          model: model, apiKey: apiKey, messages: messages, tools: offered, container: container)
       }
+      container = reply.container ?? container
 
       guard !reply.toolCalls.isEmpty else {
+        // A search still running on Anthropic's side. Sending the turn back carries it on.
+        if reply.finishReason == "pause_turn" {
+          messages.append(AgentPrompt.echoed(reply.message))
+          continue
+        }
         guard !reply.content.isEmpty else { throw AssistantError.emptyReply }
         return reply.content
       }
@@ -214,19 +225,26 @@ final class AgentService {
     }
 
     // Out of turns: ask for an answer from what has been gathered, with no tools on offer.
+    // Anthropic has to be sent the same tool list as before, so there the tools are switched
+    // off instead of left out.
     try Task.checkCancellation()
     messages.append(["role": "user", "content": AgentPrompt.wrapUp])
-    let reply = try await chat(model: model, apiKey: apiKey, messages: messages, tools: [])
+    let keepsTools = model.provider == .anthropic
+    let reply = try await chat(
+      model: model, apiKey: apiKey, messages: messages, tools: keepsTools ? offered : [],
+      toolChoice: keepsTools ? "none" : nil, container: container)
     guard !reply.content.isEmpty else { throw AssistantError.emptyReply }
     return reply.content
   }
 
   private func chat(
     model: AssistantModelOption, apiKey: String, messages: [[String: Any]],
-    tools: [[String: Any]]
+    tools: [[String: Any]], toolChoice: String? = nil, container: String? = nil
   ) async throws -> ChatReply {
     var body: [String: Any] = ["messages": messages, "max_tokens": 4_000]
     if !tools.isEmpty { body["tools"] = tools }
+    if let toolChoice { body["tool_choice"] = toolChoice }
+    if let container { body["container"] = container }
     return try await client.chat(model: model, apiKey: apiKey, body: body, timeout: 180)
   }
 

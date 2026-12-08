@@ -109,7 +109,8 @@ struct TranscriptionData {
 
   static func defaultModel(for provider: APIProvider) -> String {
     switch provider {
-    case .groq: return fallbackModel
+    // Anthropic has no speech-to-text, so no profile is ever on it.
+    case .groq, .anthropic: return fallbackModel
     case .openRouter: return openRouterFallbackModel
     }
   }

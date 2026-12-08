@@ -14,6 +14,7 @@ class KeychainManager: ObservableObject {
         switch provider {
         case .groq: return "groq-api-key"
         case .openRouter: return "openrouter-api-key"
+        case .anthropic: return "anthropic-api-key"
         }
     }
 

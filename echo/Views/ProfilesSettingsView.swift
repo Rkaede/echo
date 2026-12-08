@@ -715,7 +715,7 @@ private struct ProfileEditor: View {
 }
 
 /// Warns when the selected model's provider has no API key saved.
-struct MissingKeyNote: View {
+private struct MissingKeyNote: View {
   let provider: APIProvider
   @ObservedObject var settings: SettingsManager
 

@@ -3,11 +3,13 @@ import Foundation
 /// A model for the work clean-up models are too small for: writing on the user's behalf,
 /// running agent tasks, and rewriting clean-up prompts. Clean-up itself stays on the fast
 /// models in `PostProcessingModelOption`.
+///
+/// One of these is a model on one provider. Claude is on two, so it has two; see `routes`.
 struct AssistantModelOption: Identifiable, Equatable {
   var id: String { value }
   /// Stored identifier for settings and history.
   let value: String
-  /// Model identifier sent to the provider's chat completions API.
+  /// Model identifier sent to the provider.
   let apiModel: String
   let label: String
   let provider: APIProvider
@@ -58,51 +60,69 @@ extension AssistantModelOption {
     requestOptions: ["reasoning_effort": "low"]
   )
 
+  /// One entry per model, for menus.
   static let allOptions = [haiku, sonnet, opus, gptOss120]
+
+  /// Every way to reach each model, in the order they are tried. Claude on Anthropic's own
+  /// API comes first, so a saved Anthropic key (and the API credits in a Claude plan) is used
+  /// before OpenRouter. Both routes share a `value`: settings and History name the model, not
+  /// who served it.
+  ///
+  /// Claude always thinks before it answers on Anthropic's API, and effort sets how much:
+  /// low keeps writing quick, and the larger models get more for the jobs they are picked for.
+  static let routes =
+    [
+      haiku.onAnthropic("claude-haiku-5-5", effort: "low"),
+      sonnet.onAnthropic("claude-sonnet-5-5", effort: "medium"),
+      opus.onAnthropic("claude-opus-5-5", effort: "high"),
+    ] + allOptions
+
+  private func onAnthropic(_ apiModel: String, effort: String) -> AssistantModelOption {
+    AssistantModelOption(
+      value: value, apiModel: apiModel, label: label, provider: .anthropic,
+      description: description, requestOptions: ["output_config": ["effort": effort]])
+  }
 
   static let defaultWritingValue = haiku.value
   static let defaultAgentValue = sonnet.value
 
-  /// The option for a stored value, when its provider has a key. Otherwise the first option
-  /// that does, so a feature keeps working after a key is removed; nil with no usable key.
-  static func resolve(
-    _ value: String, hasGroqKey: Bool, hasOpenRouterKey: Bool
-  ) -> AssistantModelOption? {
-    func hasKey(_ option: AssistantModelOption) -> Bool {
-      option.provider == .groq ? hasGroqKey : hasOpenRouterKey
-    }
-    if let stored = allOptions.first(where: { $0.value == value }), hasKey(stored) {
-      return stored
-    }
-    return allOptions.first(where: hasKey)
+  /// How a model is reached with these keys, or nil when none of them reaches it.
+  static func route(_ value: String, keys: Set<APIProvider>) -> AssistantModelOption? {
+    routes.first { $0.value == value && keys.contains($0.provider) }
+  }
+
+  /// The providers that offer a model, the preferred one first.
+  static func providers(for value: String) -> [APIProvider] {
+    routes.filter { $0.value == value }.map(\.provider)
+  }
+
+  /// The model for a stored value, when a saved key reaches it. Otherwise the first model one
+  /// does reach, so a feature keeps working after a key is removed; nil with no usable key.
+  static func resolve(_ value: String, keys: Set<APIProvider>) -> AssistantModelOption? {
+    route(value, keys: keys) ?? routes.first { keys.contains($0.provider) }
   }
 
   /// The most capable model a saved key allows. Used for the occasional heavy job, such as
   /// rewriting a clean-up prompt, where a slower reply does not matter.
-  static func mostCapable(hasGroqKey: Bool, hasOpenRouterKey: Bool) -> AssistantModelOption? {
-    if hasOpenRouterKey { return opus }
-    return hasGroqKey ? gptOss120 : nil
+  static func mostCapable(keys: Set<APIProvider>) -> AssistantModelOption? {
+    resolve(opus.value, keys: keys)
   }
 }
 
 extension SettingsManager {
   /// The model and key for an assistant feature, or nil when no provider key is saved.
   func assistantModel(_ value: String) -> (model: AssistantModelOption, apiKey: String)? {
-    ensureAPIKeyLoaded()
-    guard
-      let model = AssistantModelOption.resolve(
-        value, hasGroqKey: hasAPIKey, hasOpenRouterKey: hasOpenRouterAPIKey)
-    else { return nil }
+    guard let model = AssistantModelOption.resolve(value, keys: providersWithKeys) else {
+      return nil
+    }
     return (model, apiKey(for: model.provider))
   }
 
   /// The model and key for heavy background jobs; see `AssistantModelOption.mostCapable`.
   func mostCapableAssistantModel() -> (model: AssistantModelOption, apiKey: String)? {
-    ensureAPIKeyLoaded()
-    guard
-      let model = AssistantModelOption.mostCapable(
-        hasGroqKey: hasAPIKey, hasOpenRouterKey: hasOpenRouterAPIKey)
-    else { return nil }
+    guard let model = AssistantModelOption.mostCapable(keys: providersWithKeys) else {
+      return nil
+    }
     return (model, apiKey(for: model.provider))
   }
 }
@@ -112,15 +132,18 @@ enum AssistantError: LocalizedError {
   case noAPIKey
   case emptyReply
   case unreadableReply
+  case declined
 
   var errorDescription: String? {
     switch self {
     case .noAPIKey:
-      return "Add an OpenRouter or Groq API key in Providers settings"
+      return "Add an Anthropic, OpenRouter or Groq API key in Providers settings"
     case .emptyReply:
       return "The model returned nothing"
     case .unreadableReply:
       return "The model's reply could not be read"
+    case .declined:
+      return "The model declined this request"
     }
   }
 }

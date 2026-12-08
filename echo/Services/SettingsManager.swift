@@ -17,6 +17,8 @@ class SettingsManager: ObservableObject {
   private var cachedAPIKey: String = ""
   private var hasLoadedOpenRouterKey = false
   private var cachedOpenRouterKey: String = ""
+  private var hasLoadedAnthropicKey = false
+  private var cachedAnthropicKey: String = ""
 
   // All settings using @AppStorage for consistent storage
   @AppStorage("autoStart") var autoStart = false
@@ -189,6 +191,7 @@ class SettingsManager: ObservableObject {
       loadAPIKeyIfNeeded()
     }
     loadOpenRouterKeyIfNeeded()
+    loadAnthropicKeyIfNeeded()
   }
 
   // MARK: - OpenRouter API Key
@@ -224,11 +227,45 @@ class SettingsManager: ObservableObject {
     hasLoadedOpenRouterKey = true
   }
 
+  // MARK: - Anthropic API Key
+
+  /// Anthropic key, used for the assistant's Claude models in place of OpenRouter. Loaded
+  /// lazily from the Keychain, like the other keys.
+  var anthropicAPIKey: String {
+    get {
+      loadAnthropicKeyIfNeeded()
+      return cachedAnthropicKey
+    }
+    set {
+      loadAnthropicKeyIfNeeded()
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmed != cachedAnthropicKey else { return }
+      cachedAnthropicKey = trimmed
+      if trimmed.isEmpty {
+        keychainManager.deleteAPIKey(for: .anthropic)
+      } else {
+        _ = keychainManager.saveAPIKey(trimmed, for: .anthropic)
+      }
+      objectWillChange.send()
+    }
+  }
+
+  var hasAnthropicAPIKey: Bool {
+    hasLoadedAnthropicKey && !cachedAnthropicKey.isEmpty
+  }
+
+  private func loadAnthropicKeyIfNeeded() {
+    guard !hasLoadedAnthropicKey else { return }
+    cachedAnthropicKey = keychainManager.getAPIKey(for: .anthropic) ?? ""
+    hasLoadedAnthropicKey = true
+  }
+
   /// The key for a provider. Call `ensureAPIKeyLoaded()` first when checking availability.
   func apiKey(for provider: APIProvider) -> String {
     switch provider {
     case .groq: return apiKey
     case .openRouter: return openRouterAPIKey
+    case .anthropic: return anthropicAPIKey
     }
   }
 
@@ -236,7 +273,15 @@ class SettingsManager: ObservableObject {
     switch provider {
     case .groq: return hasAPIKey
     case .openRouter: return hasOpenRouterAPIKey
+    case .anthropic: return hasAnthropicAPIKey
     }
+  }
+
+  /// The providers with a saved key. Reads the keys from the Keychain if that has not
+  /// happened yet.
+  var providersWithKeys: Set<APIProvider> {
+    ensureAPIKeyLoaded()
+    return Set(APIProvider.allCases.filter(hasAPIKey(for:)))
   }
   
   // MARK: - Security-Scoped Bookmark Management

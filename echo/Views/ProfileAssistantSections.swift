@@ -38,9 +38,7 @@ struct ProfileWritingSection: View {
   @ObservedObject var settings: SettingsManager
 
   private var model: AssistantModelOption? {
-    AssistantModelOption.resolve(
-      settings.writingModel, hasGroqKey: settings.hasAPIKey,
-      hasOpenRouterKey: settings.hasOpenRouterAPIKey)
+    AssistantModelOption.resolve(settings.writingModel, keys: settings.providersWithKeys)
   }
 
   var body: some View {

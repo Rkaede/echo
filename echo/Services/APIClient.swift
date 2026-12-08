@@ -1,6 +1,7 @@
 import Foundation
 
-/// Client for the OpenAI-compatible endpoints on Groq and OpenRouter.
+/// Client for the OpenAI-compatible endpoints on Groq and OpenRouter, and for Anthropic's
+/// Messages API (assistant models only).
 class APIClient {
   static let shared = APIClient()
 
@@ -14,7 +15,8 @@ class APIClient {
     extraFields: [String: String] = [:],
     timeout: TimeInterval? = nil
   ) async throws -> TranscriptionResultWithTiming {
-    var request = URLRequest(url: provider.transcriptionURL)
+    guard let url = provider.transcriptionURL else { throw APIError.invalidURL }
+    var request = URLRequest(url: url)
     request.httpMethod = "POST"
     request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
     for (header, value) in provider.additionalHeaders {
@@ -112,28 +114,41 @@ class APIClient {
     body: [String: Any],
     timeout: TimeInterval = 120
   ) async throws -> ChatReply {
+    let isAnthropic = model.provider == .anthropic
     var request = URLRequest(url: model.provider.chatURL)
     request.httpMethod = "POST"
     request.timeoutInterval = timeout
-    request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    let authorization = model.provider.authorizationHeader(apiKey)
+    request.setValue(authorization.value, forHTTPHeaderField: authorization.field)
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     for (header, value) in model.provider.additionalHeaders {
       request.setValue(value, forHTTPHeaderField: header)
     }
-    var payload: [String: Any] = ["model": model.apiModel, "stream": false]
-    payload.merge(model.requestOptions) { _, option in option }
-    payload.merge(body) { _, field in field }
-    request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+    if isAnthropic {
+      // Sorted keys, so a conversation's earlier turns are written the same way each time
+      // they are sent back.
+      request.httpBody = try JSONSerialization.data(
+        withJSONObject: AnthropicMessages.requestBody(
+          model: model.apiModel, options: model.requestOptions, body: body),
+        options: [.sortedKeys])
+    } else {
+      var payload: [String: Any] = ["model": model.apiModel, "stream": false]
+      payload.merge(model.requestOptions) { _, option in option }
+      payload.merge(body) { _, field in field }
+      request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+    }
 
     let (data, response) = try await URLSession.shared.data(for: request)
     guard let httpResponse = response as? HTTPURLResponse else {
       throw APIError.invalidResponse
     }
     guard httpResponse.statusCode == 200 else {
-      let errorMessage = String(data: data, encoding: .utf8) ?? "Unknown error"
+      let errorMessage =
+        (isAnthropic ? AnthropicMessages.errorMessage(from: data) : nil)
+        ?? String(data: data, encoding: .utf8) ?? "Unknown error"
       throw APIError.httpError(statusCode: httpResponse.statusCode, message: errorMessage)
     }
-    return try ChatReply(responseBody: data)
+    return isAnthropic ? try AnthropicMessages.reply(from: data) : try ChatReply(responseBody: data)
   }
 
   /// The reply text from a chat completion response body.
@@ -205,28 +220,12 @@ struct ChatReply {
 
   let content: String
   let toolCalls: [ToolCall]
+  /// `finish_reason`, or Anthropic's `stop_reason`.
   let finishReason: String?
   /// The assistant message as received, to append to the conversation before tool results.
   let message: [String: Any]
-
-  init(responseBody data: Data) throws {
-    guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let choice = (root["choices"] as? [[String: Any]])?.first,
-      let message = choice["message"] as? [String: Any]
-    else { throw APIError.invalidResponse }
-
-    self.message = message
-    self.content = (message["content"] as? String ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    self.finishReason = choice["finish_reason"] as? String
-    self.toolCalls = (message["tool_calls"] as? [[String: Any]] ?? []).compactMap { call in
-      guard let id = call["id"] as? String,
-        let function = call["function"] as? [String: Any],
-        let name = function["name"] as? String
-      else { return nil }
-      return ToolCall(id: id, name: name, arguments: function["arguments"] as? String ?? "{}")
-    }
-  }
+  /// Anthropic only: the container its search ran in, to name in the task's later requests.
+  var container: String? = nil
 
   /// The JSON object in the reply. Models asked for JSON sometimes wrap it in a code fence
   /// or a sentence, so this reads from the first `{` to the last `}`.
@@ -236,6 +235,29 @@ struct ChatReply {
       let data = String(content[start...end]).data(using: .utf8)
     else { return nil }
     return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+  }
+}
+
+extension ChatReply {
+  /// A chat completion response from Groq or OpenRouter.
+  init(responseBody data: Data) throws {
+    guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let choice = (root["choices"] as? [[String: Any]])?.first,
+      let message = choice["message"] as? [String: Any]
+    else { throw APIError.invalidResponse }
+
+    let toolCalls: [ToolCall] = (message["tool_calls"] as? [[String: Any]] ?? []).compactMap {
+      call in
+      guard let id = call["id"] as? String,
+        let function = call["function"] as? [String: Any],
+        let name = function["name"] as? String
+      else { return nil }
+      return ToolCall(id: id, name: name, arguments: function["arguments"] as? String ?? "{}")
+    }
+    self.init(
+      content: (message["content"] as? String ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      toolCalls: toolCalls, finishReason: choice["finish_reason"] as? String, message: message)
   }
 }
 

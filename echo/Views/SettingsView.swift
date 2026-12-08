@@ -379,7 +379,8 @@ struct GeneralSettingsView: View {
   }
 }
 
-/// API keys for the speech-to-text and clean-up providers. Models are chosen per profile.
+/// API keys for the providers. Speech-to-text and clean-up models are chosen per profile, and
+/// the assistant's in Settings › Assistant.
 struct ProvidersSettingsView: View {
   @ObservedObject private var settings = SettingsManager.shared
 
@@ -413,6 +414,24 @@ struct ProvidersSettingsView: View {
       } footer: {
         Text(
           "Runs Whisper and GPT OSS 20B directly on Groq. Calling them directly cuts about 100–300 ms from each transcription."
+        )
+        .font(.caption)
+        .foregroundColor(.secondary)
+      }
+
+      Section {
+        SecureField("API Key", text: $settings.anthropicAPIKey)
+          .textFieldStyle(.roundedBorder)
+        Link(
+          "Get a key at platform.claude.com/settings/keys",
+          destination: URL(string: "https://platform.claude.com/settings/keys")!
+        )
+        .font(.caption)
+      } header: {
+        Text("Anthropic")
+      } footer: {
+        Text(
+          "Optional. Runs Claude for the Assistant features directly on Anthropic, so the API credits in a Claude Max, Ultra or Team plan can pay for them. Speech-to-text and clean-up still need a key above."
         )
         .font(.caption)
         .foregroundColor(.secondary)

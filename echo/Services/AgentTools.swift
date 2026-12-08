@@ -118,6 +118,8 @@ struct AgentTools {
   static let maxPageCharacters = 12_000
   static let maxPageBytes = 2_000_000
   static let handoffScriptName = "agent-handoff.sh"
+  /// OpenRouter's name for its web search tool. `AnthropicMessages` swaps in Anthropic's.
+  nonisolated static let openRouterWebSearch = "openrouter:web_search"
   /// A coding agent can work for a long time. Past this Echo stops waiting.
   static let handoffTimeout: TimeInterval = 15 * 60
 
@@ -143,8 +145,8 @@ struct AgentTools {
     handoffScriptURL.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false
   }
 
-  /// Tool definitions in the chat completions format. `webSearch` adds OpenRouter's search,
-  /// which runs on their side.
+  /// Tool definitions in the chat completions format. `webSearch` adds the provider's own
+  /// search, which runs on their side.
   func definitions(webSearch: Bool) -> [[String: Any]] {
     func tool(
       _ name: String, _ description: String, _ properties: [String: [String: Any]],
@@ -167,7 +169,7 @@ struct AgentTools {
 
     var tools: [[String: Any]] = []
     if webSearch {
-      tools.append(["type": "openrouter:web_search", "parameters": ["max_results": 5]])
+      tools.append(["type": Self.openRouterWebSearch, "parameters": ["max_results": 5]])
     }
     tools.append(
       tool(
