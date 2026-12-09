@@ -13,6 +13,7 @@
 - **Pick the profile from the screen.** Give each profile a "Use when" line and fn chooses the profile from the app and window you are in.
 - **Drafts.** Turn on Draft replies, then press ⌃⌥D in a conversation and Echo drafts your reply before you say anything. Press the shortcut again to paste it, say a change ("warmer", "say no instead"), or press Esc. Nothing is sent for you.
 - **Agents.** Turn on Run spoken tasks, then start a dictation with the keyword: "Hey Echo, find the cheapest direct flight to Lisbon next Friday". The rest is run as a background task instead of being pasted. The agent can search the web and read pages, sees the window you were in, and sends a notification when it is done. Agents in the menu bar lists running and finished tasks. You can change the keyword, let agents search your dictations, list Shortcuts they may run, and install a script that hands programming tasks to a coding agent.
+- **MAI-Transcribe-2.5.** Microsoft's newer transcription model can be chosen per profile. It costs the same as MAI-Transcribe-2 and is as fast. In Echo's benchmark it spelt more names and technical terms correctly but dropped a few more words, so MAI-Transcribe-2 stays the recommended model.
 
 ### Improvements
 

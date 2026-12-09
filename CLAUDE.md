@@ -12,7 +12,7 @@ Echo is a macOS menu bar application that provides speech-to-text transcription 
 - MVVM architecture pattern
 - Combine framework for reactive programming
 - AVFoundation for audio recording
-- Groq API (Whisper) and OpenRouter (MAI-Transcribe-2) for speech-to-text
+- Groq API (Whisper) and OpenRouter (MAI-Transcribe-2 and 2.5) for speech-to-text
 - Groq (GPT OSS 20B) or OpenRouter (Gemini 3.5 Flash-Lite) for post-processing
 - Claude on Anthropic's API or through OpenRouter (or GPT OSS 120B on Groq) for the assistant features: writing, drafts, agents and prompt tuning
 - Sparkle framework for automatic updates
@@ -351,7 +351,7 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
 - Audio format: 16kHz, 16-bit, mono WAV, multipart form data, `verbose_json` response
 - Default transcription model: `whisper-large-v3-turbo` on Groq (or `openai/whisper-large-v3-turbo` on OpenRouter when using an OpenRouter-only setup)
 - Whisper Large V3 Turbo, Whisper Large V3, and GPT OSS 20B are offered both directly on Groq and via OpenRouter (pinned to Groq's provider deployment) so Echo can run standalone with just an OpenRouter key
-- MAI-Transcribe-2 (OpenRouter) is sent `language=en`; if it fails or stalls, Echo retries once
+- MAI-Transcribe-2 and 2.5 (OpenRouter) are sent `language=en`; if one fails or stalls, Echo retries once
   with Whisper Turbo (direct Groq when a Groq key is present, otherwise OpenRouter pinned to Groq;
   `TranscriptionService.transcribe`)
 - Post-processing: a prompt without `{{TRANSCRIPTION}}` is sent as the system message with the

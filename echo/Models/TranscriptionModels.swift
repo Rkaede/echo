@@ -90,6 +90,21 @@ struct TranscriptionData {
       // Forcing English improved punctuation and removed filler words in Echo's benchmark.
       extraFields: ["language": "en"]
     ),
+    ModelOption(
+      value: "microsoft/mai-transcribe-2.5",
+      label: "MAI-Transcribe-2.5",
+      provider: .openRouter,
+      supportedLanguages: "English",
+      description:
+        "The successor to MAI-Transcribe-2, at the same price and speed. In Echo's benchmark it spelt more names and technical terms correctly but dropped a few more words, so it scored slightly lower after clean-up. Falls back to Whisper Turbo if it is slow or fails.",
+      costPerHour: 0.10,
+      translationSupport: false,
+      // Timed the same as MAI-Transcribe-2 from this Mac; no separate figures are published.
+      realTimeSpeedFactor: 339,
+      wordErrorRate: "2.0%",
+      // As with MAI-Transcribe-2, forcing English scored better once the text was cleaned up.
+      extraFields: ["language": "en"]
+    ),
   ]
 
   static func option(for value: String) -> ModelOption? {

@@ -133,8 +133,11 @@ final class ProviderRoutingXCTests: XCTestCase {
   }
 
   func testMaiTranscribeForcesEnglish() {
-    let mai = TranscriptionData.option(for: "microsoft/mai-transcribe-2")
-    XCTAssertEqual(mai?.extraFields["language"], "en")
+    for modelID in ["microsoft/mai-transcribe-2", "microsoft/mai-transcribe-2.5"] {
+      let mai = TranscriptionData.option(for: modelID)
+      XCTAssertEqual(mai?.provider, .openRouter)
+      XCTAssertEqual(mai?.extraFields["language"], "en")
+    }
   }
 
   func testGroqTranscriptionAsksForVerboseJSON() {

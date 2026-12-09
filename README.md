@@ -96,6 +96,7 @@ Both presets run through OpenRouter out of the box and can be customized per pro
 | Model | Provider | Languages | Cost | Notes |
 | --- | --- | --- | --- | --- |
 | **MAI-Transcribe-2** | OpenRouter | English | ~$0.10 / hr | Cleanest punctuation and lowest error rate; automatically falls back to Whisper Turbo if slow or unavailable |
+| **MAI-Transcribe-2.5** | OpenRouter | English | ~$0.10 / hr | Newer version at the same speed; better with names and technical terms, slightly more dropped words in Echo's benchmark |
 | **Whisper Large V3 Turbo** | OpenRouter or Groq | Multilingual | $0.04 / hr | Fast, low-cost multilingual transcription |
 | **Whisper Large V3** | OpenRouter or Groq | Multilingual | $0.111 / hr | Higher-accuracy multilingual transcription and translation |
 
