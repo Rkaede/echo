@@ -5,7 +5,8 @@ import SwiftUI
 /// single note (with a screenshot taken when the recording stopped) instead of being
 /// pasted. Dragging while recording draws over the screen; the drawing goes into
 /// that recording's screenshot, which is cropped to the marked area. Stopping the mode
-/// exports the note as an HTML file in the temp folder and opens it.
+/// exports the note as an HTML file in the temp folder and opens it in an Echo window,
+/// where entries can be deleted.
 @MainActor
 final class NotesModeService: ObservableObject {
   static let shared = NotesModeService()
@@ -26,7 +27,7 @@ final class NotesModeService: ObservableObject {
   private let captureScreenshot: (URL, ScreenAnnotation?) async -> Bool
   private let processText: @MainActor (String, String, String) async throws -> String
   private let postProcessingModel: @MainActor () -> String
-  private let openDocument: (URL) -> Void
+  private let openNote: @MainActor (NoteDocument) -> Void
   private var isRecording = false
   /// The drawing from the recording that just ended, waiting for its screenshot.
   private var pendingAnnotation: ScreenAnnotation?
@@ -62,7 +63,7 @@ final class NotesModeService: ObservableObject {
     postProcessingModel: @escaping @MainActor () -> String = {
       PostProcessingModelOption.defaultOptionValue
     },
-    openDocument: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }
+    openNote: @escaping @MainActor (NoteDocument) -> Void = { NoteWindowController.show($0) }
   ) {
     self.annotationOverlay = annotationOverlay
     self.requestScreenshotPermission = requestScreenshotPermission
@@ -70,7 +71,7 @@ final class NotesModeService: ObservableObject {
     self.captureScreenshot = captureScreenshot
     self.processText = processText
     self.postProcessingModel = postProcessingModel
-    self.openDocument = openDocument
+    self.openNote = openNote
   }
 
   func toggle() {
@@ -119,7 +120,7 @@ final class NotesModeService: ObservableObject {
   }
 
   /// Ends the session and exports the note: a markdown file plus an HTML page with
-  /// note/transcript/cleaned-up views, then opens the HTML. The cleaned-up version
+  /// note/transcript/cleaned-up views, then opens it. The cleaned-up version
   /// and change title are generated independently; either can fail without losing the note.
   /// Sessions with no entries are discarded.
   @discardableResult
@@ -178,52 +179,39 @@ final class NotesModeService: ObservableObject {
     """
 
   private func exportNote(entries: [NoteEntry], startedAt: Date, to directory: URL) async {
-    let transcript = NoteHTMLBuilder.plainTranscript(entries: entries)
+    let summary = await summarize(NoteHTMLBuilder.plainTranscript(entries: entries))
+    // Use this export's directory: another notes session may already be active.
+    let document = NoteDocument(
+      directory: directory,
+      startedAt: startedAt,
+      entries: entries,
+      summary: summary,
+      summarize: { [weak self] transcript in
+        await self?.summarize(transcript) ?? NoteSummary()
+      }
+    )
+
+    do {
+      try document.write()
+      log(
+        "Notes mode exported \(entries.count) entries to \(document.htmlURL.path)",
+        category: loggerCategory,
+        level: .info
+      )
+      openNote(document)
+    } catch {
+      log("Failed to write note export: \(error)", category: loggerCategory, level: .error)
+    }
+  }
+
+  /// The cleaned-up text and change title, requested together.
+  private func summarize(_ transcript: String) async -> NoteSummary {
     async let cleanup = processExportText(
       transcript, promptTemplate: Self.cleanupPromptTemplate, purpose: "cleanup"
     )
     async let title = generateChangeTitle(from: transcript)
     let (cleanedText, changeTitle) = await (cleanup, title)
-
-    let markdownURL = directory.appendingPathComponent("note.md")
-    let htmlURL = directory.appendingPathComponent("note.html")
-    // Use this export's directory: another notes session may already be active.
-    var screenshots: [String: Data] = [:]
-    for fileName in Set(entries.compactMap(\.screenshotFileName)) {
-      do {
-        screenshots[fileName] = try Data(
-          contentsOf: directory.appendingPathComponent("images").appendingPathComponent(fileName)
-        )
-      } catch {
-        log(
-          "Could not embed note screenshot \(fileName): \(error)",
-          category: loggerCategory,
-          level: .warning
-        )
-      }
-    }
-    let markdown = NoteHTMLBuilder.renderMarkdown(entries: entries, startedAt: startedAt)
-    let html = NoteHTMLBuilder.render(
-      entries: entries,
-      startedAt: startedAt,
-      cleanedText: cleanedText,
-      markdownFilePath: markdownURL.path,
-      changeTitle: changeTitle,
-      screenshots: screenshots
-    )
-
-    do {
-      try markdown.write(to: markdownURL, atomically: true, encoding: .utf8)
-      try html.write(to: htmlURL, atomically: true, encoding: .utf8)
-      log(
-        "Notes mode exported \(entries.count) entries to \(htmlURL.path)",
-        category: loggerCategory,
-        level: .info
-      )
-      openDocument(htmlURL)
-    } catch {
-      log("Failed to write note export: \(error)", category: loggerCategory, level: .error)
-    }
+    return NoteSummary(cleanedText: cleanedText, changeTitle: changeTitle)
   }
 
   private func processExportText(

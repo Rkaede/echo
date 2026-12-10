@@ -292,7 +292,7 @@ struct NotesModeServiceTests {
           }
           return isTitle ? title : "Cleaned note"
         },
-        openDocument: { [unowned self] in openedDocuments.append($0) }
+        openNote: { [unowned self] in openedDocuments.append($0.htmlURL) }
       )
     }
 

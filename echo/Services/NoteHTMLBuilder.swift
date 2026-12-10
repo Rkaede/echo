@@ -15,6 +15,10 @@ struct NoteEntry: Identifiable {
 /// note with screenshots, the plain transcript, and an LLM-cleaned version — each
 /// copyable to the clipboard (as text or as rich HTML for pasting into email and chat
 /// apps), along with a change title and the markdown file's path.
+///
+/// In Echo's note window (`NoteWindowController`) the page finds a `note` message handler
+/// and turns on editing: each entry gets a delete button and an Undo button appears after a
+/// deletion. Opened anywhere else the page stays read-only.
 enum NoteHTMLBuilder {
   /// All transcriptions joined into a single plain-text transcript.
   static func plainTranscript(entries: [NoteEntry]) -> String {
@@ -45,7 +49,9 @@ enum NoteHTMLBuilder {
     cleanedText: String?,
     markdownFilePath: String,
     changeTitle: String?,
-    screenshots: [String: Data] = [:]
+    screenshots: [String: Data] = [:],
+    isRefreshingSummary: Bool = false,
+    canUndo: Bool = false
   ) -> String {
     let titleFormatter = DateFormatter()
     titleFormatter.dateStyle = .full
@@ -54,16 +60,22 @@ enum NoteHTMLBuilder {
 
     let entriesHTML = entries.map { entry -> String in
       var block = """
-            <article class="entry">
+            <article class="entry" data-entry-id="\(entry.id.uuidString)">
               <p class="entry-text">\(escape(entry.text))</p>
+              <button class="delete-btn" type="button" aria-label="Delete entry" title="Delete entry"></button>
         """
       if let fileName = entry.screenshotFileName,
         let encoded = fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
       {
+        // Known dimensions keep the layout still while images load, so a restored scroll
+        // position lands where it was.
+        let size = screenshots[fileName].flatMap(pngSize).map {
+          " width=\"\($0.width)\" height=\"\($0.height)\""
+        } ?? ""
         block += """
 
               <a class="shot" href="images/\(encoded)" target="_blank">
-                <img class="entry-screenshot" src="images/\(encoded)" alt="Screenshot" loading="lazy">
+                <img class="entry-screenshot" src="images/\(encoded)" alt="Screenshot"\(size) loading="lazy">
               </a>
           """
       }
@@ -74,7 +86,15 @@ enum NoteHTMLBuilder {
     let transcript = plainTranscript(entries: entries)
 
     let cleanedHTML: String
-    if let cleanedText {
+    if isRefreshingSummary {
+      cleanedHTML = """
+            <article class="entry">
+              <p class="entry-text unavailable">Updating the cleaned-up version…</p>
+            </article>
+        """
+    } else if entries.isEmpty {
+      cleanedHTML = ""
+    } else if let cleanedText {
       cleanedHTML = """
             <article class="entry">
               <p class="entry-text">\(escape(cleanedText))</p>
@@ -88,13 +108,20 @@ enum NoteHTMLBuilder {
         """
     }
 
+    let undoButtonHTML = canUndo
+      ? #"<button class="action-btn undo-btn" id="undo-delete" title="Undo the last deletion (⌘Z)">Undo</button>"#
+      : ""
+    let noteViewHTML = entries.isEmpty
+      ? #"      <p class="empty-note">Every entry has been deleted.</p>"#
+      : entriesHTML
+
     let copyData = copyDataJSON(
       noteMarkdown: renderMarkdown(entries: entries, startedAt: startedAt),
       noteHTML: renderClipboardHTML(
         entries: entries, startedAt: startedAt, title: title, screenshots: screenshots
       ),
       transcript: transcript,
-      cleaned: cleanedText,
+      cleaned: isRefreshingSummary ? nil : cleanedText,
       markdownReference: "\(title)\n\(markdownFilePath)"
     )
 
@@ -105,6 +132,11 @@ enum NoteHTMLBuilder {
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Echo Note — \(escape(titleFormatter.string(from: startedAt)))</title>
+        <script>
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.note) {
+            document.documentElement.classList.add('editable');
+          }
+        </script>
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&display=swap">
@@ -163,14 +195,22 @@ enum NoteHTMLBuilder {
             height: 14px;
             flex: none;
             background: var(--muted);
-            -webkit-mask: var(--copy-icon) center / contain no-repeat;
-            mask: var(--copy-icon) center / contain no-repeat;
-            --copy-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5'/%3E%3C/svg%3E");
+            -webkit-mask: var(--icon) center / contain no-repeat;
+            mask: var(--icon) center / contain no-repeat;
           }
+          .action-btn {
+            --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5'/%3E%3C/svg%3E");
+          }
+          .undo-btn {
+            display: none;
+            margin-right: auto;
+            --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 3 2.5 6l3 3'/%3E%3Cpath d='M2.5 6h7a4 4 0 0 1 0 8H7'/%3E%3C/svg%3E");
+          }
+          .editable .undo-btn { display: inline-flex; }
           .action-btn:hover { background: var(--wash); }
           .action-btn:disabled { cursor: default; }
           .action-btn:disabled::before { background: var(--focus); }
-          .action-btn:focus-visible, .seg-btn:focus-visible, .shot:focus-visible {
+          .action-btn:focus-visible, .seg-btn:focus-visible, .shot:focus-visible, .delete-btn:focus-visible {
             outline: 2px solid var(--focus);
             outline-offset: 2px;
           }
@@ -201,6 +241,38 @@ enum NoteHTMLBuilder {
           .view.active { display: block; }
           .entry { display: grid; gap: 18px; padding-block: 32px; border-bottom: 1px solid var(--line); }
           .entry:last-child { border-bottom: 0; }
+          .delete-btn { display: none; }
+          .editable .entry[data-entry-id] { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; }
+          .editable .entry[data-entry-id] > .shot { grid-column: 1 / -1; }
+          .editable .delete-btn {
+            display: block;
+            align-self: start;
+            width: 28px;
+            height: 28px;
+            margin-top: -1px;
+            padding: 0;
+            border: 0;
+            border-radius: 7px;
+            background: none;
+            color: var(--muted);
+            cursor: pointer;
+            opacity: 0;
+            transition: opacity 0.15s, background 0.15s;
+          }
+          .editable .delete-btn::before {
+            content: "";
+            display: block;
+            width: 15px;
+            height: 15px;
+            margin: auto;
+            background: currentColor;
+            -webkit-mask: var(--trash-icon) center / contain no-repeat;
+            mask: var(--trash-icon) center / contain no-repeat;
+            --trash-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4h11'/%3E%3Cpath d='M6 4V2.5h4V4'/%3E%3Cpath d='M3.75 4l.7 9.1a1 1 0 0 0 1 .9h5.1a1 1 0 0 0 1-.9l.7-9.1'/%3E%3Cpath d='M6.75 7v4M9.25 7v4'/%3E%3C/svg%3E");
+          }
+          .editable .entry:hover .delete-btn, .editable .delete-btn:focus-visible { opacity: 1; }
+          .editable .delete-btn:hover { background: var(--wash); color: var(--ink); }
+          .empty-note { margin: 0; padding-block: 32px; color: var(--muted); }
           .entry-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
           .entry-text.unavailable { color: var(--muted); }
           .shot {
@@ -228,12 +300,13 @@ enum NoteHTMLBuilder {
             background: transparent;
             font: 14px/1.5 Arial, Helvetica, sans-serif;
           }
-          @media (prefers-reduced-motion: reduce) { .action-btn { transition: none; } }
+          @media (prefers-reduced-motion: reduce) { .action-btn, .delete-btn { transition: none; } }
         </style>
       </head>
       <body>
         <main class="page">
           <div class="bar">
+            \(undoButtonHTML)
             <button class="action-btn" id="copy-html" title="Copy formatted text and, in Note view, screenshots to paste into email or chat apps">Copy HTML</button>
             <button class="action-btn" id="copy-content" title="Copy the note as Markdown">Copy Markdown</button>
             <button class="action-btn" id="copy-md-path" title="Copy the change title and the path of the Markdown file saved next to this page">Copy Path</button>
@@ -248,7 +321,7 @@ enum NoteHTMLBuilder {
             <button class="seg-btn" data-view="cleaned">Cleaned Up</button>
           </div>
           <section class="view active" id="view-note">
-      \(entriesHTML)
+      \(noteViewHTML)
           </section>
           <section class="view" id="view-transcript">
             <article class="entry">
@@ -394,10 +467,54 @@ enum NoteHTMLBuilder {
           document.getElementById('copy-md-path').addEventListener('click', (event) => {
             copyText(copyData.markdownReference, event.currentTarget);
           });
+
+          // Editing, only in Echo's note window. Echo rewrites the note and reloads the page,
+          // handing back the view and scroll position read from echoNoteState().
+          const bridge = document.documentElement.classList.contains('editable')
+            ? window.webkit.messageHandlers.note
+            : null;
+          window.echoNoteState = () => ({ view: currentView, scrollY: window.scrollY });
+          const restored = window.__echoNoteState;
+          if (restored) {
+            const tab = document.querySelector('.seg-btn[data-view="' + restored.view + '"]');
+            if (tab) tab.click();
+            window.scrollTo(0, restored.scrollY || 0);
+          }
+          if (bridge) {
+            document.querySelectorAll('.delete-btn').forEach((button) => {
+              button.addEventListener('click', () => {
+                bridge.postMessage({ action: 'delete', id: button.closest('.entry').dataset.entryId });
+              });
+            });
+            const undo = document.getElementById('undo-delete');
+            if (undo) {
+              undo.addEventListener('click', () => bridge.postMessage({ action: 'undo' }));
+              document.addEventListener('keydown', (event) => {
+                if (event.metaKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
+                  event.preventDefault();
+                  bridge.postMessage({ action: 'undo' });
+                }
+              });
+            }
+          }
         </script>
       </body>
       </html>
       """
+  }
+
+  /// Width and height from a PNG's header, or nil for anything else.
+  static func pngSize(_ data: Data) -> (width: Int, height: Int)? {
+    let bytes = [UInt8](data.prefix(24))
+    guard bytes.count == 24, bytes[0..<8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] else {
+      return nil
+    }
+    func int(at offset: Int) -> Int {
+      bytes[offset..<offset + 4].reduce(0) { $0 << 8 | Int($1) }
+    }
+    let width = int(at: 16)
+    let height = int(at: 20)
+    return width > 0 && height > 0 ? (width, height) : nil
   }
 
   static func escape(_ text: String) -> String {

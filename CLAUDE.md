@@ -215,6 +215,7 @@ The codebase follows MVVM pattern with clear separation:
    - `AssistantSettingsView.swift` - Settings › Assistant: learning from edits, writing, drafts, agents and screen reading
    - `ProfileAssistantSections.swift` - Profile editor sections for the mode, writing instructions and prompt tuning
    - `DraftPanel.swift` - The floating draft above the recording pill; it never takes focus
+   - `NoteWindowController.swift` - Shows an exported note (`note.html`) in a WKWebView window; the page's delete and undo buttons message Echo through the `note` handler
    - `AgentsView.swift` - The Agents window (menu bar › Agents) listing spoken tasks and their results
 
 4. **Services/** - External integrations and utilities
@@ -239,6 +240,9 @@ The codebase follows MVVM pattern with clear separation:
    - `ProfilesRepository.swift` - Profile data persistence
    - `DefaultProfilesProvider.swift` - Built-in profile templates
    - `PostProcessing.swift` - LLM post-processing pipeline
+   - `NotesModeService.swift` - Notes mode: collects transcriptions and screenshots, then exports the note and opens it in `NoteWindowController`
+   - `NoteHTMLBuilder.swift` - Renders a note as `note.html` and `note.md`; editing controls only appear when the page finds Echo's `note` message handler
+   - `NoteDocument.swift` - An open note: deleting or restoring an entry rewrites its files, then refreshes the cleaned-up text and title
    - `CleanupReviewPrompt.swift` - Instructions a profile's "Copy Instructions" button ("Improve Prompt with an Agent") copies for a coding agent
    - `LongRecordingSplitter.swift` - Cuts recordings over 10 minutes into parts at pauses (uploads are limited to 25 MB)
    - `FailedRecordingStore.swift` - Keeps recordings whose transcription failed, for the menu bar's Retry Failed Recording

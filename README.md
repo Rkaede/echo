@@ -48,7 +48,8 @@ Optional, and set up in **Settings › Assistant**. These use Claude through you
 ### Notes Mode
 - Toggle Notes Mode (`⌃⌥N` or from the menu bar) to dictate a sequence of notes instead of pasting each entry.
 - **Automatic screenshots & screen drawing** — each recording captures a screenshot when you stop. Drag anywhere on screen while recording to draw annotations; the screenshot automatically crops to the area you marked.
-- **Ready-to-share exports** — stopping opens a clean, light/dark-aware HTML page (and saves a Markdown copy) with three views: the full note with screenshots, the plain transcript, and an AI-cleaned version. Copy directly via **Copy HTML** (rich text with embedded screenshots for Gmail, Slack, or Teams), **Copy Markdown**, or **Copy Path**.
+- **Ready-to-share exports** — stopping opens the note in an Echo window: a clean, light/dark-aware HTML page (and a Markdown copy) with three views: the full note with screenshots, the plain transcript, and an AI-cleaned version. Copy directly via **Copy HTML** (rich text with embedded screenshots for Gmail, Slack, or Teams), **Copy Markdown**, or **Copy Path**.
+- **Delete entries**: hover an entry and click the bin to remove it. The saved files, the cleaned-up version and the title update to match, and **Undo** (`⌘Z`) brings it back while the window is open.
 
 ### Long Dictations & Reliability
 - **Long recordings** — dictations over 10 minutes are split automatically at quiet pauses to stay under the 25 MB upload limit, and long transcripts are cleaned up section by section.
