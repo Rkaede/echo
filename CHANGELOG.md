@@ -13,10 +13,13 @@
 - **Pick the profile from the screen.** Give each profile a "Use when" line and fn chooses the profile from the app and window you are in.
 - **Drafts.** Turn on Draft replies, then press ⌃⌥D in a conversation and Echo drafts your reply before you say anything. Press the shortcut again to paste it, say a change ("warmer", "say no instead"), or press Esc. Nothing is sent for you.
 - **Agents.** Turn on Run spoken tasks, then start a dictation with the keyword: "Hey Echo, find the cheapest direct flight to Lisbon next Friday". The rest is run as a background task instead of being pasted. The agent can search the web and read pages, sees the window you were in, and sends a notification when it is done. Agents in the menu bar lists running and finished tasks. You can change the keyword, let agents search your dictations, list Shortcuts they may run, and install a script that hands programming tasks to a coding agent.
+- **Live transcription (trial).** A profile can transcribe while you speak with ElevenLabs Scribe v3 Live or Scribe v2 Realtime, through OpenRouter's realtime API (in alpha) or ElevenLabs directly with an ElevenLabs key. It is off by default. Your audio leaves your Mac during the recording, even if you then cancel. The recording is still kept and uploaded as usual if the live text does not arrive in time, and a cancelled recording never pastes. Directly on ElevenLabs you can also let it tidy the text in place of clean-up (experimental, 30% more).
 - **MAI-Transcribe-2.5.** Microsoft's newer transcription model can be chosen per profile. It costs the same as MAI-Transcribe-2 and is as fast. In Echo's benchmark it spelt more names and technical terms correctly but dropped a few more words, so MAI-Transcribe-2 stays the recommended model.
 
 ### Improvements
 
+- **Responsiveness in Statistics.** Echo now times each dictation from the shortcut: how long until the mic is ready, and from stopping to the paste, including the stages the old figures missed (stopping the mic, picking the profile, failed clean-up and the paste). Statistics shows the typical and slow waits with how many dictations they are based on. Older dictations are not included.
+- **Less fixed waiting.** Stopping a recording and pasting each skipped a fixed 0.1 s pause. Both are gone, with the same protections kept. Requests also reuse warm connections where macOS keeps them open.
 - **History shows what Echo wrote and what you changed.** Rows from Write for me profiles and drafts list the written text, with a switch to what you said. A row you edited after pasting gains an Edited version.
 - **Improve Prompt with an Agent uses your edits.** The copied instructions now point the coding agent at your corrected text, and leave out rows Echo wrote.
 

@@ -13,6 +13,8 @@ Echo is a macOS menu bar application that provides speech-to-text transcription 
 - Combine framework for reactive programming
 - AVFoundation for audio recording
 - Groq API (Whisper) and OpenRouter (MAI-Transcribe-2 and 2.5) for speech-to-text
+- Optional live transcription while recording: ElevenLabs Scribe v3 Live or v2 Realtime, through
+  OpenRouter's realtime API (alpha) or ElevenLabs directly
 - Groq (GPT OSS 20B) or OpenRouter (Gemini 3.5 Flash-Lite) for post-processing
 - Claude on Anthropic's API or through OpenRouter (or GPT OSS 120B on Groq) for the assistant features: writing, drafts, agents and prompt tuning
 - Sparkle framework for automatic updates
@@ -197,6 +199,8 @@ The codebase follows MVVM pattern with clear separation:
    - `ScreenContext.swift` - What was on screen in the app being dictated into, and how it is laid out for a prompt
    - `AssistantModelOption.swift` - Models for writing, agents and prompt tuning (Claude on Anthropic or through OpenRouter, GPT OSS 120B on Groq), and which provider each is reached through (`routes`)
    - `AssistantRecords.swift` - `PromptTuningRun` and `AgentTask`, the rows behind prompt tuning and the Agents window
+   - `DictationLatency.swift` - A dictation's waits from the shortcut to the paste, on one monotonic clock (`MonotonicClock`)
+   - `LiveTranscription.swift` - Live models and routes, a profile's `LiveTranscriptionConfig`, and the Scribe realtime messages (`ScribeProtocol`, `ScribeEvent`, `ScribeTranscript`)
 
 2. **ViewModels/** - Orchestration and business logic
    - `TranscriptionViewModel.swift` - Main workflow controller that coordinates recording, API calls, and pasting
@@ -214,7 +218,9 @@ The codebase follows MVVM pattern with clear separation:
    - `AgentsView.swift` - The Agents window (menu bar › Agents) listing spoken tasks and their results
 
 4. **Services/** - External integrations and utilities
-   - `APIClient.swift` - Transcription and chat requests to Groq or OpenRouter, and assistant requests to Anthropic (see `APIProvider`)
+   - `APIClient.swift` - Transcription and chat requests to Groq or OpenRouter, and assistant requests to Anthropic (see `APIProvider`), on one long-lived `URLSession` with per-request timing (`HTTPRequestTiming`)
+   - `LiveTranscriptionSession.swift` - Streams a recording to Scribe while it is made and returns the committed text on stop, or a failure that leaves the upload to run
+   - `RecordingFileTailer.swift` - Reads the samples of the WAV AVAudioRecorder is still writing, for live transcription
    - `AnthropicMessages.swift` - Turns an assistant request into Anthropic's Messages API shape and its reply back into a `ChatReply`
    - `GlobalShortcutMonitor.swift` - Push-to-talk mode monitoring (Fn key)
    - `PasteService.swift` - Simulates Cmd+V for auto-pasting
@@ -285,6 +291,10 @@ Managed by `TranscriptionService` and `TranscriptionViewModel`:
 1. User triggers recording → Check API key and permissions
 2. Start recording → `AudioRecorder` captures to temporary WAV file
 3. Stop recording → Upload audio to the profile model's provider (Groq or OpenRouter)
+   - A profile with live transcription streams the growing recording during capture
+     (`LiveTranscriptionSession`) and, on stop, commits and waits up to 1.5 s for the final text.
+     If the stream fails, times out, or the profile changed, the recording is uploaded as usual.
+     Cancelling never falls back or pastes
 4. Process response → Extract transcribed text
    - `DictationRoute.decide` then chooses what happens to the words (see Assistant Features); the steps below are the dictate route
 5. **Optional Post-Processing** → Run through LLM for enhancement/correction
@@ -334,6 +344,22 @@ After transcription, `DictationRoute.decide` picks one route, in this order:
 - Screen, web and history text is always wrapped and described to the model as data, never as
   instructions. Keep that wording when changing these prompts.
 
+### Latency
+- `DictationLatency` follows one dictation: start shortcut → mic ready (and first audio), stop
+  shortcut → Cmd+V posted, and stage times (recorder stop, routing, transcription and its HTTP
+  phases, live socket/first partial/stop-to-final, context wait, history audio copy, clean-up
+  including failed attempts, clipboard-restore and modifier waits, paste). Shortcut times come from
+  the event tap (`keyTime`), kept through a stop pressed while the mic is still starting
+- Each dictation logs one `Latency:` line (no text, keys or audio). With History on, the figures go
+  on its row (schema v11); Statistics › Responsiveness shows median, p95 and counts
+- Stop-to-paste counts only successful dictation pastes: notes, agents, compose, retries,
+  cancellations and failed pastes are left out
+- Stopping no longer sleeps 100 ms: `AVAudioRecorder.stop()` closes the file, and the stopped
+  recorder is kept alive 100 ms in the background (a restart within that time waits for the rest).
+  Paste no longer sleeps 100 ms before checking modifiers
+- `scripts/latency-probe.swift` checks the realtime protocol and HTTP connection reuse after idle
+  gaps with synthetic `say` audio and keys from the environment
+
 ### Window Management
 Overlay window configuration in `App.swift`:
 - Floats above all windows (`NSWindow.Level.mainMenuWindow`)
@@ -373,7 +399,8 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
 ## Security & Storage
 
 ### Data Storage
-- **Keychain**: API keys via `KeychainManager`
+- **Keychain**: API keys via `KeychainManager` (also `elevenlabs-api-key`, used only for direct
+  live transcription)
 - **UserDefaults**: Non-sensitive preferences (selected model, onboarding status, profile settings)
 - **SQLite Database**: Transcription history via `DatabaseService` and `HistoryManager`
   - Storage location: Application Support directory (inside the app's sandbox container)
@@ -391,6 +418,12 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
     and the tables `prompt_tuning_runs` and `agent_tasks`. For `compose` and `draft` rows
     `post_processed_text` is the text Echo wrote, so Statistics and prompt tuning read only
     `kind = 'dictation'`
+  - Schema v11 adds nullable latency columns to `transcription_history` (`mic_ready_latency`,
+    `first_audio_latency`, `stop_to_paste_latency`, `input_wireless`, `connection_reused`,
+    `transcription_path` of `batch`, `live` or `live_fallback`, and `latency_stages` as JSON
+    milliseconds) and `live_transcription` (`route:model[:edit]`, empty for off) to `profiles`.
+    Text ElevenLabs tidied is saved with `post_processing_model = 'elevenlabs/transcript-edit'`,
+    which clean-up statistics, prompt tuning and `CleanupReviewPrompt` leave out
   - Full-text search capabilities
   - Audio file references for playback
 - **Temporary files**: Audio recordings managed by `TempFileManager`
