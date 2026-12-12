@@ -503,6 +503,8 @@ private struct ProfileEditor: View {
         }
       }
 
+      ProfileLiveTranscriptionSection(profile: $profile, settings: settings)
+
       if profile.mode == .compose {
         ProfileWritingSection(profile: $profile, settings: settings)
       } else {

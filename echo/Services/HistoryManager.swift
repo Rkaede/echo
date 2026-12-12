@@ -84,6 +84,19 @@ class HistoryManager: ObservableObject {
     }
   }
 
+  /// Adds a dictation's latency figures once `save` has written its row. `recordStopToPaste`
+  /// is false for anything that is not a successful dictation paste (notes, agents, retries,
+  /// failed pastes), so those stay out of the stop-to-paste figures.
+  func saveLatency(
+    id: UUID, latency: DictationLatency, recordStopToPaste: Bool, after save: Task<Bool, Never>
+  ) {
+    Task {
+      guard await save.value else { return }
+      _ = await repository.saveLatency(
+        id: id, latency: latency, recordStopToPaste: recordStopToPaste)
+    }
+  }
+
   /// Records what became of a dictation's pasted text once `save` has written its row.
   func saveEditOutcome(
     id: UUID, outcome: EditOutcome, finalText: String?, after save: Task<Bool, Never>? = nil

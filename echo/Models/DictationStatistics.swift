@@ -18,6 +18,16 @@ struct DictationStat: Equatable {
   /// `nil` before schema v9.
   let cleanupTime: TimeInterval?
   let cleanupFailed: Bool
+  // Schema v11. Nil for rows from before, which stay unknown rather than counting as zero.
+  /// Start shortcut to capture started.
+  var micReadyLatency: TimeInterval? = nil
+  /// Start shortcut to the first recorded audio.
+  var firstAudioLatency: TimeInterval? = nil
+  /// Stop shortcut to Cmd+V posted. Only successful dictation pastes have one.
+  var stopToPasteLatency: TimeInterval? = nil
+  var inputWireless: Bool? = nil
+  var connectionReused: Bool? = nil
+  var transcriptionPath: TranscriptionPath? = nil
 
   /// The model this dictation counts towards: the one the user chose.
   var chosenModel: String { requestedModel ?? modelUsed }
@@ -88,6 +98,45 @@ struct StatisticsSummary: Equatable {
     var isEarlyEstimate: Bool { count < StatisticsSummary.earlyEstimateBelow }
   }
 
+  /// The median and 95th percentile of one group of waits, with how many it is based on.
+  struct LatencyFigure: Equatable, Identifiable {
+    let label: String
+    let count: Int
+    let median: Double?
+    let p95: Double?
+    var id: String { label }
+    var isEarlyEstimate: Bool { count < StatisticsSummary.earlyEstimateBelow }
+  }
+
+  /// How long the user waits at either end of a dictation, measured from the shortcut. Only
+  /// rows recorded since schema v11 count; older rows are unknown, not zero.
+  struct Responsiveness: Equatable {
+    /// Start shortcut to mic ready, split by wired and wireless input.
+    let micReady: [LatencyFigure]
+    /// Start shortcut to the first recorded audio.
+    let firstAudio: LatencyFigure?
+    /// Stop shortcut to paste posted, all successful dictation pastes.
+    let stopToPaste: LatencyFigure?
+    let stopToPasteByLength: [LatencyFigure]
+    let stopToPasteByModel: [LatencyFigure]
+    let stopToPasteByCleanup: [LatencyFigure]
+    let stopToPasteByConnection: [LatencyFigure]
+    let stopToPasteByPath: [LatencyFigure]
+    /// Measured dictations that tried a live transcription, and how many of them fell back
+    /// to uploading the recording.
+    let liveAttempts: Int
+    let liveFallbacks: Int
+    /// Measured dictations whose transcription fell back to another model.
+    let modelFallbacks: Int
+    /// Measured dictations that failed.
+    let failures: Int
+
+    var isEmpty: Bool { micReady.isEmpty && stopToPaste == nil && failures == 0 }
+  }
+
+  static let stopToPasteLengthEdges: [Double] = [10, 30]
+  static let stopToPasteLengthLabels = ["Under 10 s", "10–30 s", "30 s and over"]
+
   /// Below this many dictations a figure is marked as an early estimate.
   static let earlyEstimateBelow = 50
   /// Typing speed that "Time saved" compares dictation with.
@@ -117,6 +166,7 @@ struct StatisticsSummary: Equatable {
   let cleanupSpeed: [ModelSpeed]
   let transcriptionTrouble: [ModelTrouble]
   let cleanupTrouble: [ModelTrouble]
+  let responsiveness: Responsiveness
 
   var isEmpty: Bool { dictations == 0 && transcriptionTrouble.isEmpty }
 
@@ -241,7 +291,61 @@ struct StatisticsSummary: Equatable {
       cleanupSpeed: speeds(
         succeeded.filter { !$0.cleanupFailed }, model: { $0.cleanupModel }, time: { $0.cleanupTime }),
       transcriptionTrouble: transcriptionTrouble,
-      cleanupTrouble: cleanupTrouble)
+      cleanupTrouble: cleanupTrouble,
+      responsiveness: makeResponsiveness(current))
+  }
+
+  static func latencyFigure(_ label: String, _ values: [Double]) -> LatencyFigure? {
+    guard !values.isEmpty else { return nil }
+    return LatencyFigure(
+      label: label, count: values.count, median: percentile(values, 0.5),
+      p95: percentile(values, 0.95))
+  }
+
+  static func makeResponsiveness(_ rows: [DictationStat]) -> Responsiveness {
+    let measured = rows.filter { $0.transcriptionPath != nil || $0.micReadyLatency != nil }
+
+    let micReady = [
+      latencyFigure(
+        "Wired", measured.filter { $0.inputWireless == false }.compactMap(\.micReadyLatency)),
+      latencyFigure(
+        "Wireless", measured.filter { $0.inputWireless == true }.compactMap(\.micReadyLatency)),
+    ].compactMap { $0 }
+
+    let pasted = measured.filter { !$0.didFail && $0.stopToPasteLatency != nil }
+    func grouped(_ key: (DictationStat) -> String?) -> [LatencyFigure] {
+      Dictionary(grouping: pasted.filter { key($0) != nil }, by: { key($0)! })
+        .compactMap { latencyFigure($0.key, $0.value.compactMap(\.stopToPasteLatency)) }
+        .sorted { ($0.median ?? .infinity, $0.label) < ($1.median ?? .infinity, $1.label) }
+    }
+    func lengthLabel(_ row: DictationStat) -> String {
+      let index = stopToPasteLengthEdges.firstIndex { row.duration < $0 }
+        ?? stopToPasteLengthEdges.count
+      return stopToPasteLengthLabels[index]
+    }
+    let byLength = stopToPasteLengthLabels.compactMap { label in
+      latencyFigure(
+        label, pasted.filter { lengthLabel($0) == label }.compactMap(\.stopToPasteLatency))
+    }
+
+    return Responsiveness(
+      micReady: micReady,
+      firstAudio: latencyFigure("All", measured.compactMap(\.firstAudioLatency)),
+      stopToPaste: latencyFigure("All", pasted.compactMap(\.stopToPasteLatency)),
+      stopToPasteByLength: byLength,
+      stopToPasteByModel: grouped { $0.modelUsed.isEmpty ? nil : $0.modelUsed },
+      stopToPasteByCleanup: grouped {
+        guard let model = $0.cleanupModel else { return "No clean-up" }
+        return $0.cleanupFailed ? "Clean-up failed" : model
+      },
+      stopToPasteByConnection: grouped {
+        $0.connectionReused.map { $0 ? "Reused connection" : "New connection" }
+      },
+      stopToPasteByPath: grouped { $0.transcriptionPath?.rawValue },
+      liveAttempts: measured.filter { $0.transcriptionPath == .live || $0.transcriptionPath == .liveFallback }.count,
+      liveFallbacks: measured.filter { $0.transcriptionPath == .liveFallback }.count,
+      modelFallbacks: measured.filter(\.fellBack).count,
+      failures: measured.filter(\.didFail).count)
   }
 
   /// Linear-interpolated percentile; `nil` for no values.

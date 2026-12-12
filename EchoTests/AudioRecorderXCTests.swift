@@ -4,6 +4,28 @@ import XCTest
 
 @MainActor
 final class AudioRecorderXCTests: XCTestCase {
+  func testARestartWaitsOnlyForWhatIsLeftOfTheSettleTime() {
+    XCTAssertNil(AudioRecorder.remainingSettleNanoseconds(stoppedAt: nil, now: 5))
+    XCTAssertNil(AudioRecorder.remainingSettleNanoseconds(stoppedAt: 5, now: 5.2))
+    let remaining = try! XCTUnwrap(AudioRecorder.remainingSettleNanoseconds(stoppedAt: 5, now: 5.03))
+    XCTAssertEqual(Double(remaining), 70_000_000, accuracy: 1_000)
+  }
+
+  func testAFinishedWAVIsReadableAndATruncatedOneIsNot() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("echo-recorder-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let complete = directory.appendingPathComponent("complete.wav")
+    try SyntheticWAV.data(samples: 1600, statedDataSize: nil).write(to: complete)
+    XCTAssertTrue(AudioRecorder.isReadableAudioFile(complete))
+
+    let headerOnly = directory.appendingPathComponent("header.wav")
+    try SyntheticWAV.data(samples: 0, statedDataSize: 0).prefix(20).write(to: headerOnly)
+    XCTAssertFalse(AudioRecorder.isReadableAudioFile(headerOnly))
+  }
+
   func testRunWithTimeoutReturnsWorkResultWhenItFinishesInTime() async {
     let result = await AudioRecorder.runWithTimeout(nanoseconds: 2_000_000_000) { true }
     XCTAssertEqual(result, true)

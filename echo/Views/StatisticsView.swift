@@ -44,6 +44,9 @@ struct StatisticsSettingsView: View {
             activitySection(summary)
             lengthSection(summary)
           }
+          if !summary.responsiveness.isEmpty {
+            responsivenessSection(summary.responsiveness)
+          }
           speedSection(
             "Transcription speed", detail: "From the end of the recording to the transcript.",
             whenEmpty: "No dictations were transcribed in this range.",
@@ -283,6 +286,91 @@ struct StatisticsSettingsView: View {
         dimmedFrom: 1
       )
       .padding(.vertical, 7)
+    }
+  }
+
+  // MARK: - Responsiveness
+
+  /// Waits measured from the shortcut itself, which the speed sections below cannot see:
+  /// starting the mic, stopping it, routing, clean-up failures and the paste.
+  private func responsivenessSection(_ figures: StatisticsSummary.Responsiveness) -> some View {
+    let groups: [(title: String, rows: [StatisticsSummary.LatencyFigure], name: (String) -> String)] = [
+      ("Shortcut to mic ready", figures.micReady, { $0 }),
+      ("Shortcut to first audio", figures.firstAudio.map { [$0] } ?? [], { $0 }),
+      ("Stop to paste", figures.stopToPaste.map { [$0] } ?? [], { $0 }),
+      ("Stop to paste by recording length", figures.stopToPasteByLength, { $0 }),
+      ("Stop to paste by transcription model", figures.stopToPasteByModel, {
+        StatisticsModelName.transcription($0).label
+      }),
+      ("Stop to paste by clean-up", figures.stopToPasteByCleanup, {
+        StatisticsModelName.cleanup($0).label
+      }),
+      ("Stop to paste by connection", figures.stopToPasteByConnection, { $0 }),
+      ("Stop to paste by transcription path", figures.stopToPasteByPath, {
+        switch TranscriptionPath(rawValue: $0) {
+        case .batch: return "Upload after stop"
+        case .live: return "Live"
+        case .liveFallback: return "Live, fell back to upload"
+        case nil: return $0
+        }
+      }),
+    ].filter { !$0.rows.isEmpty }
+    let scale = StatisticsFormat.niceCeiling(
+      groups.flatMap(\.rows).compactMap(\.p95).max() ?? 0)
+    var counts: [String] = []
+    if figures.failures > 0 { counts.append("\(figures.failures) failed") }
+    if figures.modelFallbacks > 0 { counts.append("\(figures.modelFallbacks) fell back to another model") }
+    if figures.liveAttempts > 0 {
+      counts.append("\(figures.liveFallbacks) of \(figures.liveAttempts) live transcriptions fell back to upload")
+    }
+
+    return StatisticsSection("Responsiveness") {
+      HStack(spacing: 14) {
+        StatisticsLegendItem("Typical") { swatch(Color.accentColor) }
+        StatisticsLegendItem("Slow: 1 dictation in 20 takes longer") {
+          swatch(Color.accentColor.opacity(0.35))
+        }
+      }
+    } content: {
+      VStack(alignment: .leading, spacing: 0) {
+        tableHeader(
+          scaleEnd: StatisticsFormat.axisSeconds(scale), figures: ["Typical", "Slow", "Dictations"])
+        ForEach(groups, id: \.title) { group in
+          Divider()
+          Text(group.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .padding(.top, 8).padding(.bottom, 2)
+          ForEach(group.rows) { figure in
+            latencyRow(figure, name: group.name(figure.label), scale: scale)
+          }
+        }
+        Divider()
+        footnote(
+          "Measured from the shortcut, so it includes starting and stopping the mic, picking the profile, clean-up (failed attempts too) and the paste. Stop to paste counts only successful dictation pastes; notes, agents, retries and cancelled dictations are left out. Dictations from before this version are not included."
+            + (counts.isEmpty ? "" : " Of the measured dictations: " + counts.joined(separator: ", ") + "."))
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func latencyRow(
+    _ figure: StatisticsSummary.LatencyFigure, name: String, scale: Double
+  ) -> some View {
+    if let median = figure.median, let p95 = figure.p95 {
+      StatisticsRow(
+        name: modelName(
+          StatisticsModelName(label: name, provider: nil), earlyEstimate: figure.isEarlyEstimate),
+        bar: StatisticsRangeBar(typical: median, slow: p95, scale: scale),
+        figures: [
+          StatisticsFormat.seconds(median), StatisticsFormat.seconds(p95), figure.count.formatted(),
+        ],
+        dimmedFrom: 1
+      )
+      .padding(.vertical, 5)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(name)
+      .accessibilityValue(
+        "Typical \(StatisticsFormat.seconds(median)), slow \(StatisticsFormat.seconds(p95)), \(figure.count) dictations"
+      )
     }
   }
 

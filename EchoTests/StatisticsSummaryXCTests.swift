@@ -193,4 +193,93 @@ final class StatisticsSummaryXCTests: XCTestCase {
     XCTAssertEqual(StatisticsFormat.niceCeiling(0.061), 0.08, accuracy: 0.0001)
     XCTAssertEqual(StatisticsFormat.niceCeiling(0), 1)
   }
+
+  // MARK: - Responsiveness
+
+  private func timed(
+    duration: TimeInterval = 5, micReady: Double? = 0.15, stopToPaste: Double? = 0.8,
+    wireless: Bool? = false, reused: Bool? = true, path: TranscriptionPath? = .batch,
+    cleanup: String? = nil, failed: Bool = false, used: String = "whisper-large-v3-turbo",
+    requested: String? = "whisper-large-v3-turbo"
+  ) -> DictationStat {
+    var row = stat(
+      duration: duration, used: used, requested: requested, failed: failed, cleanup: cleanup,
+      cleanupTime: cleanup == nil ? nil : 0.3)
+    row.micReadyLatency = micReady
+    row.firstAudioLatency = micReady.map { $0 + 0.05 }
+    row.stopToPasteLatency = stopToPaste
+    row.inputWireless = wireless
+    row.connectionReused = reused
+    row.transcriptionPath = path
+    return row
+  }
+
+  func testRowsFromBeforeLatencyWasMeasuredStayUnknown() {
+    let figures = summary([stat(), stat()]).responsiveness
+    XCTAssertTrue(figures.isEmpty)
+    XCTAssertNil(figures.stopToPaste)
+    XCTAssertEqual(figures.failures, 0)
+  }
+
+  func testStopToPasteGivesMedianAndP95WithItsCount() {
+    let rows = (1...20).map { timed(stopToPaste: Double($0) / 10) } + [stat()]
+    let figure = try! XCTUnwrap(summary(rows).responsiveness.stopToPaste)
+    XCTAssertEqual(figure.count, 20)
+    XCTAssertEqual(figure.median!, 1.05, accuracy: 0.0001)
+    XCTAssertEqual(figure.p95!, 1.905, accuracy: 0.0001)
+    XCTAssertTrue(figure.isEarlyEstimate)
+  }
+
+  func testMicReadyIsSplitByWiredAndWireless() {
+    let rows = [
+      timed(micReady: 0.1, wireless: false), timed(micReady: 0.12, wireless: false),
+      timed(micReady: 0.6, wireless: true), timed(micReady: 0.2, wireless: nil),
+    ]
+    let micReady = summary(rows).responsiveness.micReady
+    XCTAssertEqual(micReady.map(\.label), ["Wired", "Wireless"])
+    XCTAssertEqual(micReady.map(\.count), [2, 1])
+    XCTAssertEqual(micReady[1].median, 0.6)
+  }
+
+  func testFailuresAndUnpastedDictationsStayOutOfStopToPaste() {
+    let rows = [
+      timed(stopToPaste: 0.5),
+      timed(stopToPaste: nil),  // notes, an agent or a failed paste
+      timed(stopToPaste: nil, failed: true),
+    ]
+    let figures = summary(rows).responsiveness
+    XCTAssertEqual(figures.stopToPaste?.count, 1)
+    XCTAssertEqual(figures.failures, 1)
+  }
+
+  func testStopToPasteIsGroupedByLengthConnectionCleanupAndPath() {
+    let rows = [
+      timed(duration: 3, stopToPaste: 0.4, reused: true),
+      timed(duration: 15, stopToPaste: 0.9, reused: false, cleanup: "gpt-oss-20b"),
+      timed(duration: 45, stopToPaste: 1.6, reused: nil, path: .live),
+      timed(duration: 5, stopToPaste: 2.0, path: .liveFallback),
+    ]
+    let figures = summary(rows).responsiveness
+    XCTAssertEqual(
+      figures.stopToPasteByLength.map(\.label), ["Under 10 s", "10–30 s", "30 s and over"])
+    XCTAssertEqual(figures.stopToPasteByLength.map(\.count), [2, 1, 1])
+    XCTAssertEqual(
+      Set(figures.stopToPasteByConnection.map(\.label)), ["Reused connection", "New connection"])
+    XCTAssertEqual(
+      Set(figures.stopToPasteByCleanup.map(\.label)), ["No clean-up", "gpt-oss-20b"])
+    XCTAssertEqual(Set(figures.stopToPasteByPath.map(\.label)), ["batch", "live", "live_fallback"])
+    XCTAssertEqual(figures.liveAttempts, 2)
+    XCTAssertEqual(figures.liveFallbacks, 1)
+  }
+
+  func testModelFallbacksAreCountedSeparately() {
+    let rows = [
+      timed(used: "whisper-large-v3-turbo", requested: "microsoft/mai-transcribe-2"),
+      timed(),
+    ]
+    let figures = summary(rows).responsiveness
+    XCTAssertEqual(figures.modelFallbacks, 1)
+    XCTAssertEqual(figures.stopToPasteByModel.count, 1)
+    XCTAssertEqual(figures.stopToPasteByModel.first?.count, 2)
+  }
 }

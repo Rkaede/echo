@@ -420,6 +420,24 @@ struct ProvidersSettingsView: View {
       }
 
       Section {
+        SecureField("API Key", text: $settings.elevenLabsAPIKey)
+          .textFieldStyle(.roundedBorder)
+        Link(
+          "Get a key at elevenlabs.io/app/settings/api-keys",
+          destination: URL(string: "https://elevenlabs.io/app/settings/api-keys")!
+        )
+        .font(.caption)
+      } header: {
+        Text("ElevenLabs")
+      } footer: {
+        Text(
+          "Optional. Used only by profiles that turn on live transcription straight to ElevenLabs."
+        )
+        .font(.caption)
+        .foregroundColor(.secondary)
+      }
+
+      Section {
         SecureField("API Key", text: $settings.anthropicAPIKey)
           .textFieldStyle(.roundedBorder)
         Link(

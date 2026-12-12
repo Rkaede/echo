@@ -29,7 +29,11 @@ struct PasteServiceTests {
 
   @Test func revokedPermissionDuringPreparationPreventsPosting() async {
     let fixture = Fixture()
-    fixture.onSleep = { _ in fixture.hasPermission = false }
+    fixture.flags = .maskSecondaryFn
+    fixture.onSleep = { _ in
+      fixture.hasPermission = false
+      fixture.flags = []
+    }
     let result = await fixture.makeService().pasteToFocusedApp("transcript", targetProcessIdentifier: 42)
     #expect(result == .failed(.accessibilityPermission, copiedToClipboard: true))
     #expect(fixture.posts.isEmpty)
@@ -45,7 +49,11 @@ struct PasteServiceTests {
 
   @Test func appSwitchDuringPreparationDoesNotRedirectText() async {
     let fixture = Fixture()
-    fixture.onSleep = { _ in fixture.frontmostPID = 7 }
+    fixture.flags = .maskSecondaryFn
+    fixture.onSleep = { _ in
+      fixture.frontmostPID = 7
+      fixture.flags = []
+    }
     let result = await fixture.makeService().pasteToFocusedApp("transcript", targetProcessIdentifier: 42)
     #expect(result == .failed(.targetChanged, copiedToClipboard: true))
     #expect(fixture.posts.isEmpty)
@@ -73,9 +81,48 @@ struct PasteServiceTests {
       "transcript", targetProcessIdentifier: 42, restoreClipboard: false)
     #expect(result == .posted)
     #expect(fixture.posts == [42])
-    #expect(fixture.delays == [100_000_000, 20_000_000])
+    // No fixed settle delay: only the modifier poll.
+    #expect(fixture.delays == [20_000_000])
     #expect(fixture.clipboard.text == "transcript")
     #expect(fixture.restoreContinuation == nil)
+  }
+
+  @Test func pasteWithNoHeldModifiersPostsWithoutWaiting() async {
+    let fixture = Fixture()
+    var now: TimeInterval = 10
+    let service = fixture.makeService { now += 0.001; return now }
+    let result = await service.pasteToFocusedApp(
+      "transcript", targetProcessIdentifier: 42, restoreClipboard: false)
+    #expect(result == .posted)
+    #expect(fixture.posts == [42])
+    #expect(fixture.delays.isEmpty)
+    #expect(service.lastTiming.postedAt != nil)
+    #expect(service.lastTiming.restoreWait == 0)
+  }
+
+  @Test func timingRecordsTheWaitForThePreviousRestore() async throws {
+    let fixture = Fixture()
+    var now: TimeInterval = 0
+    let service = fixture.makeService { now }
+    #expect(await service.pasteToFocusedApp("first", targetProcessIdentifier: 42) == .posted)
+    let restore = try await fixture.takeRestoreContinuation()
+    let second = Task { await service.pasteToFocusedApp("second", targetProcessIdentifier: 42) }
+    for _ in 0..<100 { await Task.yield() }
+    now = 1.5
+    restore.resume()
+    #expect(await second.value == .posted)
+    #expect(service.lastTiming.restoreWait == 1.5)
+    #expect(service.lastTiming.postedAt == 1.5)
+    #expect(fixture.posts == [42, 42])
+  }
+
+  @Test func failedPasteRecordsNoPostTime() async {
+    let fixture = Fixture()
+    fixture.frontmostPID = 7
+    let service = fixture.makeService()
+    #expect(await service.pasteToFocusedApp("transcript", targetProcessIdentifier: 42)
+      == .failed(.targetChanged, copiedToClipboard: true))
+    #expect(service.lastTiming.postedAt == nil)
   }
 
   @Test func capsLockDoesNotBlockPasting() async {
@@ -99,7 +146,11 @@ struct PasteServiceTests {
 
   @Test func aNewCopyDuringPreparationPreventsPasteAndIsPreserved() async {
     let fixture = Fixture()
-    fixture.onSleep = { _ in _ = fixture.clipboard.writeText("new copy") }
+    fixture.flags = .maskSecondaryFn
+    fixture.onSleep = { _ in
+      _ = fixture.clipboard.writeText("new copy")
+      fixture.flags = []
+    }
     let result = await fixture.makeService().pasteToFocusedApp("transcript", targetProcessIdentifier: 42)
     #expect(result == .failed(.clipboardChanged, copiedToClipboard: false))
     #expect(fixture.posts.isEmpty)
@@ -179,6 +230,7 @@ struct PasteServiceTests {
     let fixture = Fixture()
     let original = fixture.clipboard.items
     var preparation: CheckedContinuation<Void, Never>?
+    fixture.flags = .maskSecondaryFn
     fixture.onSleep = { _ in await withCheckedContinuation { preparation = $0 } }
     let service = fixture.makeService()
     let task = Task { await service.pasteToFocusedApp("transcript", targetProcessIdentifier: 42) }
@@ -223,7 +275,11 @@ struct PasteServiceTests {
   @Test func concurrentPasteCannotReplaceAnInFlightPaste() async throws {
     let fixture = Fixture()
     var preparation: CheckedContinuation<Void, Never>?
-    fixture.onSleep = { _ in await withCheckedContinuation { preparation = $0 } }
+    fixture.flags = .maskSecondaryFn
+    fixture.onSleep = { _ in
+      await withCheckedContinuation { preparation = $0 }
+      fixture.flags = []
+    }
     let service = fixture.makeService()
     let first = Task {
       await service.pasteToFocusedApp("first", targetProcessIdentifier: 42, restoreClipboard: false)
@@ -295,7 +351,9 @@ private final class Fixture {
   var onSleep: (UInt64) async -> Void = { _ in }
   var restoreContinuation: CheckedContinuation<Void, Never>?
 
-  func makeService() -> PasteService {
+  func makeService(
+    clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+  ) -> PasteService {
     PasteService(
       pasteboard: clipboard,
       environment: PasteService.Environment(
@@ -315,7 +373,8 @@ private final class Fixture {
             await self.onSleep(delay)
           }
         }
-      )
+      ),
+      clock: clock
     )
   }
 

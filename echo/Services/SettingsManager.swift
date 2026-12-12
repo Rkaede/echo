@@ -260,6 +260,56 @@ class SettingsManager: ObservableObject {
     hasLoadedAnthropicKey = true
   }
 
+  // MARK: - ElevenLabs API Key
+
+  /// ElevenLabs key, used only for live transcription straight to ElevenLabs. Loaded lazily
+  /// from the Keychain, like the other keys.
+  var elevenLabsAPIKey: String {
+    get {
+      loadElevenLabsKeyIfNeeded()
+      return cachedElevenLabsKey
+    }
+    set {
+      loadElevenLabsKeyIfNeeded()
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmed != cachedElevenLabsKey else { return }
+      cachedElevenLabsKey = trimmed
+      if trimmed.isEmpty {
+        keychainManager.deleteSecret(account: KeychainManager.elevenLabsAccount)
+      } else {
+        _ = keychainManager.saveSecret(trimmed, account: KeychainManager.elevenLabsAccount)
+      }
+      objectWillChange.send()
+    }
+  }
+
+  var hasElevenLabsAPIKey: Bool {
+    loadElevenLabsKeyIfNeeded()
+    return !cachedElevenLabsKey.isEmpty
+  }
+
+  private var cachedElevenLabsKey = ""
+  private var hasLoadedElevenLabsKey = false
+
+  private func loadElevenLabsKeyIfNeeded() {
+    guard !hasLoadedElevenLabsKey else { return }
+    cachedElevenLabsKey = keychainManager.getSecret(account: KeychainManager.elevenLabsAccount) ?? ""
+    hasLoadedElevenLabsKey = true
+  }
+
+  /// The key for a live transcription route, or nil when it has none.
+  func liveTranscriptionKey(for route: LiveTranscriptionRoute) -> String? {
+    let key: String
+    switch route {
+    case .openRouter:
+      ensureAPIKeyLoaded()
+      key = openRouterAPIKey
+    case .elevenLabs:
+      key = elevenLabsAPIKey
+    }
+    return key.isEmpty ? nil : key
+  }
+
   /// The key for a provider. Call `ensureAPIKeyLoaded()` first when checking availability.
   func apiKey(for provider: APIProvider) -> String {
     switch provider {

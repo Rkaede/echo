@@ -128,14 +128,32 @@ final class PasteService {
     .maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn,
   ]
 
+  /// Where the time went in the most recent paste, for latency measurement. No text.
+  struct Timing: Equatable {
+    /// Waiting for the previous paste's clipboard restore before writing the clipboard.
+    var restoreWait: TimeInterval = 0
+    /// Waiting for the recording shortcut or other modifiers to be released.
+    var modifierWait: TimeInterval = 0
+    /// From the call to the paste shortcut being posted (or the paste giving up).
+    var total: TimeInterval = 0
+    /// Monotonic time (system uptime) at which Cmd+V was posted; nil when it was not.
+    var postedAt: TimeInterval?
+  }
+
   private let pasteboard: any PasteboardAccess
   private let environment: Environment
+  private let clock: () -> TimeInterval
   private var isPasting = false
   private var pendingRestoreTask: Task<Void, Never>?
+  private(set) var lastTiming = Timing()
 
-  init(pasteboard: any PasteboardAccess, environment: Environment) {
+  init(
+    pasteboard: any PasteboardAccess, environment: Environment,
+    clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+  ) {
     self.pasteboard = pasteboard
     self.environment = environment
+    self.clock = clock
   }
 
   func pasteToFocusedApp(
@@ -145,11 +163,24 @@ final class PasteService {
   ) async -> Outcome {
     guard !isPasting else { return .failed(.busy, copiedToClipboard: false) }
     isPasting = true
-    defer { isPasting = false }
+    let started = clock()
+    var timing = Timing()
+    defer {
+      timing.total = clock() - started
+      lastTiming = timing
+      isPasting = false
+    }
 
     // Let the previous recipient finish reading before replacing its clipboard text.
     // Cancelling the old restore would shorten that recipient's settle window.
-    await pendingRestoreTask?.value
+    if let pendingRestoreTask {
+      let waitStart = clock()
+      await pendingRestoreTask.value
+      timing.restoreWait = clock() - waitStart
+      log(
+        String(format: "Waited %.0f ms for the previous paste's clipboard restore", timing.restoreWait * 1000),
+        category: loggerCategory, level: .info)
+    }
     pendingRestoreTask = nil
     guard !Task.isCancelled else { return .cancelled }
 
@@ -169,16 +200,20 @@ final class PasteService {
 
     guard environment.hasAccessibilityPermission() else { return failed(.accessibilityPermission) }
 
+    // No fixed settle delay: the clipboard write above is synchronous, so the paste goes as
+    // soon as the target and modifiers are safe. Wait up to 1.5s for the recording shortcut
+    // (or other held modifiers) to release.
+    let modifierWaitStart = clock()
     do {
-      try await environment.sleep(100_000_000)
-      // Wait up to 1.5s for the recording shortcut (or other held modifiers) to release.
       for _ in 0..<75 {
         try Task.checkCancellation()
         guard !environment.modifierFlags().intersection(Self.blockingModifiers).isEmpty else { break }
         try await environment.sleep(20_000_000)
       }
       try Task.checkCancellation()
+      timing.modifierWait = clock() - modifierWaitStart
     } catch {
+      timing.modifierWait = clock() - modifierWaitStart
       restore(savedContents, ifUnchangedSince: changeCount)
       return .cancelled
     }
@@ -192,6 +227,7 @@ final class PasteService {
     }
     guard pasteboard.changeCount == changeCount else { return failed(.clipboardChanged) }
     guard environment.postPaste(targetProcessIdentifier) else { return failed(.eventCreationFailed) }
+    timing.postedAt = clock()
 
     if restoreClipboard {
       pendingRestoreTask = Task { [weak self, environment] in

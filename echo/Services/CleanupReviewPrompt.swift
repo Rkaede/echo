@@ -42,7 +42,7 @@ enum CleanupReviewPrompt {
       - `edit_outcome`: `edited` when I changed the pasted text, `unedited` when I left it alone, NULL when Echo could not tell
       - `kind`: `dictation` for speech pasted as text. Leave out the others (`compose`, `draft` and `agent`): there Echo wrote the text or ran a task, so `post_processed_text` is not a clean-up
       - `profile_id`: the profile used; this one is `\(profileID)`
-      - `model_used`: the speech-to-text model; `post_processing_model`: the clean-up model
+      - `model_used`: the speech-to-text model; `post_processing_model`: the clean-up model. `elevenlabs/transcript-edit` means ElevenLabs tidied the text during live transcription instead of this prompt, so leave those rows out
       - `application_context`: the app I was dictating into
       - `screen_context`: text from the window I was dictating into, when the profile shows it to the clean-up model (usually NULL)
       - `timestamp`: Unix seconds
@@ -53,7 +53,7 @@ enum CleanupReviewPrompt {
           SELECT timestamp, application_context, transcribed_text, post_processed_text, final_text
           FROM transcription_history
           WHERE profile_id = '\(profileID)' AND post_processed_text IS NOT NULL AND did_fail = 0
-            AND kind = 'dictation'
+            AND kind = 'dictation' AND post_processing_model != 'elevenlabs/transcript-edit'
           ORDER BY timestamp DESC LIMIT 300;
 
       Read the rows with a `final_text` first. Where it differs from `post_processed_text`, I corrected the clean-up by hand, though I may also have added or cut words for other reasons.

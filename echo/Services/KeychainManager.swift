@@ -18,17 +18,34 @@ class KeychainManager: ObservableObject {
         }
     }
 
+    /// Keychain account for the ElevenLabs key, used only for direct live transcription.
+    /// ElevenLabs is not an `APIProvider`: it serves no batch transcription or chat in Echo.
+    static let elevenLabsAccount = "elevenlabs-api-key"
+
     // Save API key to keychain
     func saveAPIKey(_ apiKey: String, for provider: APIProvider = .groq) -> Bool {
-        guard let data = apiKey.data(using: .utf8) else { return false }
+        saveSecret(apiKey, account: account(for: provider))
+    }
+
+    func getAPIKey(for provider: APIProvider = .groq) -> String? {
+        getSecret(account: account(for: provider))
+    }
+
+    @discardableResult
+    func deleteAPIKey(for provider: APIProvider = .groq) -> Bool {
+        deleteSecret(account: account(for: provider))
+    }
+
+    func saveSecret(_ secret: String, account: String) -> Bool {
+        guard let data = secret.data(using: .utf8) else { return false }
 
         // Delete any existing key first
-        deleteAPIKey(for: provider)
+        deleteSecret(account: account)
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account(for: provider),
+            kSecAttrAccount as String: account,
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked
         ]
@@ -37,12 +54,12 @@ class KeychainManager: ObservableObject {
         return status == errSecSuccess
     }
 
-    // Retrieve API key from keychain
-    func getAPIKey(for provider: APIProvider = .groq) -> String? {
+    // Retrieve a secret from keychain
+    func getSecret(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account(for: provider),
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -59,13 +76,13 @@ class KeychainManager: ObservableObject {
         return nil
     }
 
-    // Delete API key from keychain
+    // Delete a secret from keychain
     @discardableResult
-    func deleteAPIKey(for provider: APIProvider = .groq) -> Bool {
+    func deleteSecret(account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account(for: provider)
+            kSecAttrAccount as String: account
         ]
 
         let status = SecItemDelete(query as CFDictionary)

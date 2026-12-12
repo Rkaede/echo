@@ -78,6 +78,16 @@ class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
   private var hasCheckedPermission = false
   private var currentCaptureInputDevice: AudioInputDevice?
   private var defaultInputDeviceToRestore: AudioInputDevice?
+  /// Stopped recorders held for `recorderSettleNanoseconds` after stop, off the critical path.
+  /// Deallocating one while its audio queue is still tearing down crashed inside AVFAudio
+  /// (786b191), so they stay alive here instead of delaying the caller.
+  private var retiringRecorders: [(recorder: AVAudioRecorder, stoppedAt: TimeInterval)] = []
+  /// Monotonic time (system uptime) at which the current capture started and first showed
+  /// recorded audio. The recorder's clock advancing is the earliest sign a sample arrived that
+  /// AVAudioRecorder exposes; it is observed on the metering poll, so it is late by up to one
+  /// poll interval.
+  private(set) var captureStartedUptime: TimeInterval?
+  private(set) var firstAudioUptime: TimeInterval?
 
   @Published var isRecording = false
   @Published var hasPermission = false
@@ -171,6 +181,20 @@ class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     hasExistingRecorder: Bool
   ) -> UInt64? {
     hasExistingRecorder ? 100_000_000 : nil
+  }
+
+  /// How long a stopped recorder is kept alive before it may be deallocated.
+  nonisolated static let recorderSettleNanoseconds: UInt64 = 100_000_000
+
+  /// How long a new capture must still wait for the most recently stopped recorder to settle.
+  /// Nil once the settle time has passed or when nothing is settling.
+  nonisolated static func remainingSettleNanoseconds(
+    stoppedAt: TimeInterval?, now: TimeInterval
+  ) -> UInt64? {
+    guard let stoppedAt else { return nil }
+    let remaining = Double(recorderSettleNanoseconds) / 1_000_000_000 - (now - stoppedAt)
+    guard remaining > 0 else { return nil }
+    return UInt64(remaining * 1_000_000_000)
   }
 
   nonisolated static let defaultInputSwitchTimeoutNanoseconds: UInt64 = 200_000_000
@@ -322,6 +346,14 @@ class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
       }
     }
 
+    // A recorder stopped moments ago may still be tearing down its audio queue. Stopping no
+    // longer waits for it, so a rapid restart does, keeping the old separation between them.
+    if let wait = Self.remainingSettleNanoseconds(
+      stoppedAt: retiringRecorders.last?.stoppedAt, now: ProcessInfo.processInfo.systemUptime)
+    {
+      try? await Task.sleep(nanoseconds: wait)
+    }
+
     let recorder = try AVAudioRecorder(url: recordingURL, settings: legacyRecorderSettings())
     recorder.delegate = self
     recorder.isMeteringEnabled = true
@@ -343,6 +375,8 @@ class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     legacyRecorder = recorder
     currentCaptureInputDevice = captureDevice
     recordingStartTime = Date()
+    captureStartedUptime = ProcessInfo.processInfo.systemUptime
+    firstAudioUptime = nil
     isRecording = true
     activeRecordingBackend = .legacyRecorder
     levelMeter.reset()
@@ -537,7 +571,11 @@ class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
       return
     }
 
-    meteringCadence.recordTick(at: ProcessInfo.processInfo.systemUptime)
+    let tickTime = ProcessInfo.processInfo.systemUptime
+    meteringCadence.recordTick(at: tickTime)
+    if firstAudioUptime == nil, legacyRecorder.currentTime > 0 {
+      firstAudioUptime = tickTime
+    }
     legacyRecorder.updateMeters()
 
     // Peak rather than average for the speech gate: a single short word in an otherwise
@@ -604,14 +642,49 @@ class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     return recordingURL
   }
 
+  /// The file being recorded, for a live transcription that reads it while it grows.
+  var activeRecordingURL: URL? { isRecording ? currentRecordingURL : nil }
+
+  /// Stops capture and returns the file at once. `AVAudioRecorder.stop()` closes the file, so
+  /// it is complete when this returns; the stopped recorder is kept alive for the settle time
+  /// in the background rather than delaying the upload.
   private func stopLegacyRecording() async -> URL? {
     let recordingURL = currentRecordingURL
     stopLegacyMetering()
-    legacyRecorder?.stop()
-    try? await Task.sleep(nanoseconds: 100_000_000)
-    legacyRecorder?.delegate = nil
-    legacyRecorder = nil
+    if let recorder = legacyRecorder {
+      // Detached first, so a callback queued by this stop cannot reset a newer recording.
+      recorder.delegate = nil
+      recorder.stop()
+      legacyRecorder = nil
+      retire(recorder)
+    }
+    if let recordingURL, !Self.isReadableAudioFile(recordingURL) {
+      // Not expected after stop(), but a header still being written must not reach the
+      // upload. Wait out the old settle time once and check again.
+      log(
+        "Recording file not readable straight after stop; waiting for it to settle",
+        category: "AudioRecorder", level: .warning)
+      try? await Task.sleep(nanoseconds: Self.recorderSettleNanoseconds)
+      if !Self.isReadableAudioFile(recordingURL) {
+        log("Recording file still not readable after settling", category: "AudioRecorder", level: .warning)
+      }
+    }
     return recordingURL
+  }
+
+  /// Whether the file opens as audio with at least one frame.
+  nonisolated static func isReadableAudioFile(_ url: URL) -> Bool {
+    guard let file = try? AVAudioFile(forReading: url) else { return false }
+    return file.length > 0
+  }
+
+  private func retire(_ recorder: AVAudioRecorder) {
+    let stoppedAt = ProcessInfo.processInfo.systemUptime
+    retiringRecorders.append((recorder, stoppedAt))
+    Task { [weak self] in
+      try? await Task.sleep(nanoseconds: Self.recorderSettleNanoseconds)
+      self?.retiringRecorders.removeAll { $0.recorder === recorder }
+    }
   }
 
   func cancelRecording() async {
@@ -771,7 +844,10 @@ class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     _ recorder: AVAudioRecorder,
     successfully flag: Bool
   ) {
+    let source = ObjectIdentifier(recorder)
     Task { @MainActor in
+      // A callback from a stopped recorder must not reset a newer recording.
+      guard let current = legacyRecorder, ObjectIdentifier(current) == source else { return }
       if !flag {
         isRecording = false
         recordingStartTime = nil
@@ -787,7 +863,14 @@ class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     _ recorder: AVAudioRecorder,
     error: Error?
   ) {
+    let source = ObjectIdentifier(recorder)
     Task { @MainActor in
+      guard let current = legacyRecorder, ObjectIdentifier(current) == source else {
+        if let error {
+          print("AudioRecorder: Ignoring encode error from a previous recorder: \(error)")
+        }
+        return
+      }
       isRecording = false
       recordingStartTime = nil
       activeRecordingBackend = .none

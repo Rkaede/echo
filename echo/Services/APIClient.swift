@@ -5,7 +5,41 @@ import Foundation
 class APIClient {
   static let shared = APIClient()
 
-  private init() {}
+  /// One session for Echo's lifetime, so repeated requests can reuse a warm connection
+  /// (DNS, TCP and TLS already done). Reuse is opportunistic: macOS or the server may close an
+  /// idle connection at any time and URLSession reconnects on demand. Nothing is sent to keep
+  /// it open. Keys travel on each request only; nothing is cached or stored by the session.
+  let session: URLSession
+
+  private let loggerCategory = "APIClient"
+
+  init(session: URLSession = APIClient.makeSession()) {
+    self.session = session
+  }
+
+  static func makeSession() -> URLSession {
+    let configuration = URLSessionConfiguration.default
+    configuration.urlCache = nil
+    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    configuration.urlCredentialStorage = nil
+    configuration.httpCookieStorage = nil
+    configuration.httpShouldSetCookies = false
+    return URLSession(configuration: configuration)
+  }
+
+  /// Sends a request on the shared session and reports its timing. Each call has its own
+  /// delegate, so overlapping requests (long recordings are sent in parts) never share timing.
+  func send(_ request: URLRequest) async throws -> (Data, URLResponse, HTTPRequestTiming?) {
+    let collector = TaskMetricsCollector()
+    let (data, response) = try await session.data(for: request, delegate: collector)
+    let timing = collector.timing
+    if let timing {
+      log(
+        "HTTP \(request.url?.host ?? "?") \(timing.logDescription)",
+        category: loggerCategory, level: .info)
+    }
+    return (data, response, timing)
+  }
 
   func transcribeAudio(
     fileURL: URL,
@@ -40,18 +74,7 @@ class APIClient {
 
     request.httpBody = builder.build()
 
-    // Create timing session delegate
-    let timingDelegate = TimingSessionDelegate()
-
-    // Create URLSession with timing delegate
-    let session = URLSession(configuration: .default, delegate: timingDelegate, delegateQueue: nil)
-
-    // Ensure session is invalidated after use to prevent memory leaks
-    defer {
-      session.finishTasksAndInvalidate()
-    }
-
-    let (data, response) = try await session.data(for: request)
+    let (data, response, timing) = try await send(request)
 
     guard let httpResponse = response as? HTTPURLResponse else {
       throw APIError.invalidResponse
@@ -64,12 +87,14 @@ class APIClient {
 
     let result = try JSONDecoder().decode(TranscriptionResult.self, from: data)
 
-    // Return result with timing data
+    // The legacy fields keep their meaning for history: sending the request, receiving the
+    // response, and the whole exchange. Server work is the gap between the first two.
     return TranscriptionResultWithTiming(
       result: result,
-      uploadTime: timingDelegate.uploadTime,
-      downloadTime: timingDelegate.downloadTime,
-      totalNetworkTime: timingDelegate.totalNetworkTime
+      uploadTime: timing?.requestTransfer ?? 0,
+      downloadTime: timing?.responseTransfer ?? 0,
+      totalNetworkTime: timing?.total ?? 0,
+      httpTiming: timing
     )
   }
 
@@ -91,7 +116,7 @@ class APIClient {
       withJSONObject: Self.chatRequestBody(
         model: model, messages: messages, requestOptions: requestOptions))
 
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response, _) = try await send(request)
 
     guard let httpResponse = response as? HTTPURLResponse else {
       throw APIError.invalidResponse
@@ -138,7 +163,7 @@ class APIClient {
       request.httpBody = try JSONSerialization.data(withJSONObject: payload)
     }
 
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response, _) = try await send(request)
     guard let httpResponse = response as? HTTPURLResponse else {
       throw APIError.invalidResponse
     }
@@ -266,62 +291,95 @@ struct TranscriptionResultWithTiming {
   let uploadTime: TimeInterval
   let downloadTime: TimeInterval
   let totalNetworkTime: TimeInterval
+  /// The HTTP request's phases; nil for a live transcription or when none were collected.
+  var httpTiming: HTTPRequestTiming? = nil
 }
 
-class TimingSessionDelegate: NSObject, URLSessionDataDelegate {
-  private var requestStartTime: Date?
-  private var uploadStartTime: Date?
-  private var uploadEndTime: Date?
-  private var downloadStartTime: Date?
-  private var downloadEndTime: Date?
+/// Where one HTTP request's time went, from `URLSessionTaskMetrics`. All in seconds. Phases
+/// that did not happen (no DNS lookup on a reused connection) are nil.
+struct HTTPRequestTiming: Equatable {
+  var domainLookup: TimeInterval?
+  var connect: TimeInterval?
+  var secureConnection: TimeInterval?
+  /// Sending the request, body included.
+  var requestTransfer: TimeInterval
+  /// From the end of the request to the first byte of the response: mostly server work.
+  var waiting: TimeInterval
+  /// Receiving the response.
+  var responseTransfer: TimeInterval
+  /// The whole task, from creation to completion.
+  var total: TimeInterval
+  var reusedConnection: Bool
+  var networkProtocol: String?
 
-  var uploadTime: TimeInterval = 0
-  var downloadTime: TimeInterval = 0
-  var totalNetworkTime: TimeInterval = 0
+  /// Reads the last transaction (the one that produced the response; earlier ones are
+  /// redirects or retries).
+  init?(metrics: URLSessionTaskMetrics) {
+    guard let transaction = metrics.transactionMetrics.last else { return nil }
+    func span(_ start: Date?, _ end: Date?) -> TimeInterval? {
+      guard let start, let end else { return nil }
+      return max(0, end.timeIntervalSince(start))
+    }
+    self.init(
+      domainLookup: span(transaction.domainLookupStartDate, transaction.domainLookupEndDate),
+      connect: span(transaction.connectStartDate, transaction.connectEndDate),
+      secureConnection: span(
+        transaction.secureConnectionStartDate, transaction.secureConnectionEndDate),
+      requestTransfer: span(transaction.requestStartDate, transaction.requestEndDate) ?? 0,
+      waiting: span(transaction.requestEndDate, transaction.responseStartDate) ?? 0,
+      responseTransfer: span(transaction.responseStartDate, transaction.responseEndDate) ?? 0,
+      total: metrics.taskInterval.duration,
+      reusedConnection: transaction.isReusedConnection,
+      networkProtocol: transaction.networkProtocolName)
+  }
+
+  init(
+    domainLookup: TimeInterval? = nil, connect: TimeInterval? = nil,
+    secureConnection: TimeInterval? = nil, requestTransfer: TimeInterval,
+    waiting: TimeInterval, responseTransfer: TimeInterval, total: TimeInterval,
+    reusedConnection: Bool, networkProtocol: String? = nil
+  ) {
+    self.domainLookup = domainLookup
+    self.connect = connect
+    self.secureConnection = secureConnection
+    self.requestTransfer = requestTransfer
+    self.waiting = waiting
+    self.responseTransfer = responseTransfer
+    self.total = total
+    self.reusedConnection = reusedConnection
+    self.networkProtocol = networkProtocol
+  }
+
+  /// Milliseconds per phase, for the log. No URLs beyond the host, no headers, no bodies.
+  var logDescription: String {
+    func ms(_ value: TimeInterval?) -> String {
+      value.map { String(format: "%.0f", $0 * 1000) } ?? "-"
+    }
+    return "reused=\(reusedConnection) proto=\(networkProtocol ?? "?") dns=\(ms(domainLookup))ms "
+      + "connect=\(ms(connect))ms tls=\(ms(secureConnection))ms send=\(ms(requestTransfer))ms "
+      + "wait=\(ms(waiting))ms receive=\(ms(responseTransfer))ms total=\(ms(total))ms"
+  }
+}
+
+/// A per-task delegate that keeps the task's metrics. Each request gets its own, so no timing
+/// is shared between concurrent requests.
+final class TaskMetricsCollector: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  private let lock = NSLock()
+  private var collected: HTTPRequestTiming?
+
+  var timing: HTTPRequestTiming? {
+    lock.lock()
+    defer { lock.unlock() }
+    return collected
+  }
 
   func urlSession(
-    _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
-    totalBytesSent: Int64, totalBytesExpectedToSend: Int64
+    _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
   ) {
-    if uploadStartTime == nil {
-      uploadStartTime = Date()
-      requestStartTime = requestStartTime ?? Date()
-    }
-  }
-
-  func urlSession(
-    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
-  ) {
-    uploadEndTime = Date()
-    downloadStartTime = Date()
-
-    if let uploadStart = uploadStartTime, let uploadEnd = uploadEndTime {
-      uploadTime = uploadEnd.timeIntervalSince(uploadStart)
-    }
-
-    completionHandler(.allow)
-  }
-
-  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-    if downloadEndTime == nil {
-      downloadEndTime = Date()
-      if let downloadStart = downloadStartTime, let downloadEnd = downloadEndTime {
-        downloadTime = downloadEnd.timeIntervalSince(downloadStart)
-      }
-    }
-  }
-
-  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    downloadEndTime = downloadEndTime ?? Date()
-
-    if let downloadStart = downloadStartTime, let downloadEnd = downloadEndTime {
-      downloadTime = downloadEnd.timeIntervalSince(downloadStart)
-    }
-
-    if let requestStart = requestStartTime, let downloadEnd = downloadEndTime {
-      totalNetworkTime = downloadEnd.timeIntervalSince(requestStart)
-    }
+    let timing = HTTPRequestTiming(metrics: metrics)
+    lock.lock()
+    collected = timing
+    lock.unlock()
   }
 }
 

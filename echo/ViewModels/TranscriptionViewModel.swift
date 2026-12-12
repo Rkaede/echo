@@ -21,18 +21,54 @@ class TranscriptionViewModel: ObservableObject {
     }
   )
 
-  func handleFnAction(_ action: FnRecordingGesture.Action) {
+  /// When the shortcut that will start or stop the recording was seen, kept until the start
+  /// or stop runs: a stop pressed while the mic is still starting runs only afterwards, but
+  /// its wait is measured from the key.
+  private var pendingStartUptime: TimeInterval?
+  private var pendingStopUptime: TimeInterval?
+
+  /// - Parameter keyTime: when the event tap saw the key (`MonotonicClock`).
+  func handleFnAction(_ action: FnRecordingGesture.Action, keyTime: TimeInterval? = nil) {
     if appState.status == .confirmingCancel { appState.returnFromConfirmation() }
+    noteTrigger(action, keyTime: keyTime)
     fnCoordinator.handle(action)
+  }
+
+  private func noteTrigger(_ action: FnRecordingGesture.Action?, keyTime: TimeInterval?) {
+    switch action {
+    case .start:
+      pendingStartUptime = keyTime
+      pendingStopUptime = nil
+    case .stop:
+      // The first stop is the one the user waits from.
+      if pendingStopUptime == nil { pendingStopUptime = keyTime }
+    case .latch, nil:
+      break
+    }
   }
 
   var canStartFnRecording: Bool { fnCoordinator.canStart }
 
-  func handleProfileRecordingShortcut(activateProfile: () -> Void) -> FnRecordingGesture.Action? {
+  func handleProfileRecordingShortcut(
+    keyTime: TimeInterval? = nil, activateProfile: () -> Void
+  ) -> FnRecordingGesture.Action? {
     if appState.status == .confirmingCancel { appState.returnFromConfirmation() }
-    return fnCoordinator.toggle(status: appState.status, beforeStart: activateProfile) { [weak self] in
+    // Noted before toggling: a start or stop it triggers runs in a task that reads it.
+    let previousStart = pendingStartUptime, previousStop = pendingStopUptime
+    pendingStartUptime = keyTime
+    if pendingStopUptime == nil { pendingStopUptime = keyTime }
+    let action = fnCoordinator.toggle(status: appState.status, beforeStart: activateProfile) {
+      [weak self] in
       await self?.startRecording(mode: .toggle)
     }
+    switch action {
+    case .start: pendingStopUptime = nil
+    case .stop: pendingStartUptime = previousStart
+    default:
+      pendingStartUptime = previousStart
+      pendingStopUptime = previousStop
+    }
+    return action
   }
 
   init(appState: AppState, settingsManager: SettingsManager, transcriptionService: TranscriptionService? = nil) {
@@ -129,8 +165,10 @@ class TranscriptionViewModel: ObservableObject {
   /// - Parameter pickProfile: true for fn, which is not tied to a profile, so Echo may pick
   ///   one from the screen. A profile's own shortcut always means that profile.
   private func startRecording(mode: RecordingMode = .toggle, pickProfile: Bool = false) async {
+    let trigger = pendingStartUptime
+    pendingStartUptime = nil
     let result = await transcriptionService.startRecording(
-      mode: mode, pickProfile: pickProfile
+      mode: mode, pickProfile: pickProfile, triggerUptime: trigger
     ) { [weak self] in
       // Fn startup owns deferred stop/cancel intent until the service returns. Suppress
       // the sound even while the recording status still says the mic is ready.
@@ -145,7 +183,9 @@ class TranscriptionViewModel: ObservableObject {
   }
 
   private func stopRecording() async {
-    let result = await transcriptionService.stopRecordingAndTranscribe()
+    let trigger = pendingStopUptime
+    pendingStopUptime = nil
+    let result = await transcriptionService.stopRecordingAndTranscribe(triggerUptime: trigger)
     switch result {
     case .success:
       break // Service handles state updates

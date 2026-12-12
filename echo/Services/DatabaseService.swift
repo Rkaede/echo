@@ -544,6 +544,37 @@ actor DatabaseService {
             setUserVersion(version)
             print("DatabaseService: Migrated to schema v10 (assistant)")
         }
+
+        if version < 11 {
+            // v11: What a dictation felt like to wait for. Shortcut to mic ready and to the first
+            // recorded audio, stop shortcut to paste posted, whether the mic was wireless, whether
+            // the upload reused a connection, how the words were transcribed (batch, live, or live
+            // abandoned for batch), and each stage's time as JSON. All nullable: rows from before
+            // stay unknown rather than zero. Profiles gain an opt-in live transcription model.
+            let historyColumns = [
+                ("mic_ready_latency", "REAL"),
+                ("first_audio_latency", "REAL"),
+                ("stop_to_paste_latency", "REAL"),
+                ("input_wireless", "INTEGER"),
+                ("connection_reused", "INTEGER"),
+                ("transcription_path", "TEXT"),
+                ("latency_stages", "TEXT"),
+            ]
+            let existingHistoryColumns = columnNames(of: "transcription_history")
+            for (column, type) in historyColumns where !existingHistoryColumns.contains(column) {
+                _ = sqlite3_exec(
+                    db, "ALTER TABLE transcription_history ADD COLUMN \(column) \(type);", nil, nil, nil)
+            }
+            if !columnNames(of: "profiles").contains("live_transcription") {
+                _ = sqlite3_exec(
+                    db, "ALTER TABLE profiles ADD COLUMN live_transcription TEXT NOT NULL DEFAULT '';",
+                    nil, nil, nil)
+            }
+
+            version = 11
+            setUserVersion(version)
+            print("DatabaseService: Migrated to schema v11 (latency)")
+        }
     }
 
     private func columnNames(of table: String) -> Set<String> {

@@ -55,13 +55,13 @@ final class ShortcutCoordinator {
       if action == .start {
         self.overlayController.noteShowRequested(keyTime: keyTime)
       }
-      self.viewModel.handleFnAction(action)
+      self.viewModel.handleFnAction(action, keyTime: keyTime)
     }
     shortcutMonitor.onProfileRecordingShortcut = { [weak self] profileID, keyTime in
       guard let self,
         self.profilesService.profiles.contains(where: { $0.id == profileID && $0.isEnabled })
       else { return }
-      let action = self.viewModel.handleProfileRecordingShortcut {
+      let action = self.viewModel.handleProfileRecordingShortcut(keyTime: keyTime) {
         self.profilesService.activateProfile(id: profileID)
         self.overlayController.noteShowRequested(keyTime: keyTime)
       }

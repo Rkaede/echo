@@ -12,6 +12,7 @@ actor ProfilesRepository {
         "post_processing_enabled", "post_processing_prompt", "post_processing_model",
         "icon_name", "icon_color", "created_at", "updated_at",
         "mode", "uses_screen_context", "routing_hint", "auto_tune", "compose_instructions",
+        "live_transcription",
     ]
     private static let columnList = columns.joined(separator: ", ")
     private static let insertSQL =
@@ -88,7 +89,7 @@ actor ProfilesRepository {
         guard let dbConn = await dbService.connection(),
               let db = dbConn.opaquePointer else { return patch }
         let sql = """
-            UPDATE profiles SET title = ?, is_default = ?, is_enabled = ?, shortcut = ?, transcription_model = ?, post_processing_enabled = ?, post_processing_prompt = ?, post_processing_model = ?, icon_name = ?, icon_color = ?, updated_at = ?, mode = ?, uses_screen_context = ?, routing_hint = ?, auto_tune = ?, compose_instructions = ? WHERE id = ?;
+            UPDATE profiles SET title = ?, is_default = ?, is_enabled = ?, shortcut = ?, transcription_model = ?, post_processing_enabled = ?, post_processing_prompt = ?, post_processing_model = ?, icon_name = ?, icon_color = ?, updated_at = ?, mode = ?, uses_screen_context = ?, routing_hint = ?, auto_tune = ?, compose_instructions = ?, live_transcription = ? WHERE id = ?;
         """
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
@@ -108,7 +109,8 @@ actor ProfilesRepository {
             sqlite3_bind_text(stmt, 14, (patch.routingHint as NSString).utf8String, -1, SQLITE_TRANSIENT)
             sqlite3_bind_int(stmt, 15, patch.autoTuneEnabled ? 1 : 0)
             sqlite3_bind_text(stmt, 16, (patch.composeInstructions as NSString).utf8String, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 17, (id as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 17, (patch.liveTranscription as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 18, (id as NSString).utf8String, -1, SQLITE_TRANSIENT)
             let rc = sqlite3_step(stmt)
             sqlite3_finalize(stmt)
             if rc == SQLITE_DONE {
@@ -324,7 +326,8 @@ actor ProfilesRepository {
         let routingHint = sqlite3_column_text(s, 15).map { String(cString: $0) } ?? ""
         let autoTune = sqlite3_column_int(s, 16) == 1
         let composeInstructions = sqlite3_column_text(s, 17).map { String(cString: $0) } ?? ""
-        return Profile(id: id, title: title, isDefault: isDefault, isEnabled: isEnabled, shortcut: shortcut, transcriptionModel: model, postProcessingEnabled: postEnabled, postProcessingPrompt: prompt, postProcessingModel: postProcessingModel, iconName: iconName, iconColor: iconColor, createdAt: created, updatedAt: updated, mode: mode, usesScreenContext: usesScreenContext, routingHint: routingHint, autoTuneEnabled: autoTune, composeInstructions: composeInstructions)
+        let liveTranscription = sqlite3_column_text(s, 18).map { String(cString: $0) } ?? ""
+        return Profile(id: id, title: title, isDefault: isDefault, isEnabled: isEnabled, shortcut: shortcut, transcriptionModel: model, postProcessingEnabled: postEnabled, postProcessingPrompt: prompt, postProcessingModel: postProcessingModel, iconName: iconName, iconColor: iconColor, createdAt: created, updatedAt: updated, mode: mode, usesScreenContext: usesScreenContext, routingHint: routingHint, autoTuneEnabled: autoTune, composeInstructions: composeInstructions, liveTranscription: liveTranscription)
     }
 
     private func bindProfile(_ stmt: OpaquePointer?, _ p: Profile) {
@@ -347,6 +350,7 @@ actor ProfilesRepository {
         sqlite3_bind_text(s, 16, (p.routingHint as NSString).utf8String, -1, SQLITE_TRANSIENT)
         sqlite3_bind_int(s, 17, p.autoTuneEnabled ? 1 : 0)
         sqlite3_bind_text(s, 18, (p.composeInstructions as NSString).utf8String, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(s, 19, (p.liveTranscription as NSString).utf8String, -1, SQLITE_TRANSIENT)
     }
 
     private func ensureSingleDefault(id: String) async throws {

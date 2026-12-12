@@ -22,6 +22,11 @@ class HistoryRepository {
 
   private init() {}
 
+  /// Rows whose text was tidied by ElevenLabs during live transcription rather than by the
+  /// profile's clean-up prompt. Clean-up statistics and prompt tuning leave them out.
+  static let notNativelyEdited =
+    "COALESCE(post_processing_model, '') != '\(LiveTranscriptionConfig.nativeEditingModelID)'"
+
   // MARK: - Public API
 
   func saveTranscription(_ transcription: TranscriptionHistory) async -> Bool {
@@ -173,6 +178,43 @@ class HistoryRepository {
     return success
   }
 
+  /// Stores a dictation's latency figures next to it. Values that were not measured stay
+  /// NULL. No text is stored.
+  func saveLatency(id: UUID, latency: DictationLatency, recordStopToPaste: Bool) async -> Bool {
+    guard let conn = await DatabaseService.shared.connection(),
+      let db = conn.opaquePointer
+    else { return false }
+
+    let updateSQL = """
+          UPDATE transcription_history
+          SET mic_ready_latency = ?, first_audio_latency = ?, stop_to_paste_latency = ?,
+              input_wireless = ?, connection_reused = ?, transcription_path = ?,
+              latency_stages = ?
+          WHERE id = ?;
+      """
+    var statement: OpaquePointer?
+    var success = false
+    if sqlite3_prepare_v2(db, updateSQL, -1, &statement, nil) == SQLITE_OK {
+      func bindDouble(_ index: Int32, _ value: Double?) {
+        if let value { sqlite3_bind_double(statement, index, value) } else { sqlite3_bind_null(statement, index) }
+      }
+      func bindBool(_ index: Int32, _ value: Bool?) {
+        if let value { sqlite3_bind_int(statement, index, value ? 1 : 0) } else { sqlite3_bind_null(statement, index) }
+      }
+      bindDouble(1, latency.micReadyLatency)
+      bindDouble(2, latency.firstAudioLatency)
+      bindDouble(3, recordStopToPaste ? latency.stopToPasteLatency : nil)
+      bindBool(4, latency.inputWireless)
+      bindBool(5, latency.connectionReused)
+      sqlite3_bind_text(statement, 6, (latency.path.rawValue as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      bindOptionalText(statement, 7, latency.stagesJSON)
+      sqlite3_bind_text(statement, 8, (id.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
+      success = sqlite3_step(statement) == SQLITE_DONE
+    }
+    sqlite3_finalize(statement)
+    return success
+  }
+
   /// The figures Statistics is built from, oldest first, without any transcript text. Failed
   /// dictations are included. `since` limits the rows to those at or after that time.
   ///
@@ -189,9 +231,11 @@ class HistoryRepository {
     let selectSQL = """
           SELECT timestamp, duration, word_count, model_used, requested_model,
                  total_transcription_time, did_fail,
-                 CASE WHEN kind = 'dictation' THEN post_processing_model END,
-                 CASE WHEN kind = 'dictation' THEN post_processing_time END,
-                 CASE WHEN kind = 'dictation' THEN post_processing_failed ELSE 0 END
+                 CASE WHEN kind = 'dictation' AND \(Self.notNativelyEdited) THEN post_processing_model END,
+                 CASE WHEN kind = 'dictation' AND \(Self.notNativelyEdited) THEN post_processing_time END,
+                 CASE WHEN kind = 'dictation' AND \(Self.notNativelyEdited) THEN post_processing_failed ELSE 0 END,
+                 mic_ready_latency, first_audio_latency, stop_to_paste_latency,
+                 input_wireless, connection_reused, transcription_path
           FROM transcription_history
           WHERE timestamp >= ? AND kind != 'draft'
           ORDER BY timestamp;
@@ -202,6 +246,10 @@ class HistoryRepository {
       sqlite3_bind_double(statement, 1, since?.timeIntervalSince1970 ?? 0)
       func text(_ index: Int32) -> String? {
         sqlite3_column_text(statement, index).map { String(cString: $0) }
+      }
+      func optionalDouble(_ index: Int32) -> Double? {
+        sqlite3_column_type(statement, index) == SQLITE_NULL
+          ? nil : sqlite3_column_double(statement, index)
       }
       while sqlite3_step(statement) == SQLITE_ROW {
         rows.append(
@@ -216,7 +264,13 @@ class HistoryRepository {
             cleanupModel: text(7),
             cleanupTime: sqlite3_column_type(statement, 8) == SQLITE_NULL
               ? nil : sqlite3_column_double(statement, 8),
-            cleanupFailed: sqlite3_column_int(statement, 9) == 1))
+            cleanupFailed: sqlite3_column_int(statement, 9) == 1,
+            micReadyLatency: optionalDouble(10),
+            firstAudioLatency: optionalDouble(11),
+            stopToPasteLatency: optionalDouble(12),
+            inputWireless: optionalDouble(13).map { $0 != 0 },
+            connectionReused: optionalDouble(14).map { $0 != 0 },
+            transcriptionPath: text(15).flatMap(TranscriptionPath.init(rawValue:))))
       }
     } else {
       print(
@@ -282,7 +336,7 @@ class HistoryRepository {
     await rows(
       where: """
         kind = 'dictation' AND profile_id = ? AND post_processed_text IS NOT NULL
-        AND edit_outcome IS NOT NULL
+        AND edit_outcome IS NOT NULL AND \(Self.notNativelyEdited)
         """,
       limit: limit
     ) { statement in
@@ -298,7 +352,8 @@ class HistoryRepository {
     let countSQL = """
           SELECT COUNT(*) FROM transcription_history
           WHERE did_fail = 0 AND kind = 'dictation' AND profile_id = ?
-            AND post_processed_text IS NOT NULL AND edit_outcome IS NOT NULL AND timestamp > ?;
+            AND post_processed_text IS NOT NULL AND edit_outcome IS NOT NULL AND timestamp > ?
+            AND \(Self.notNativelyEdited);
       """
     var statement: OpaquePointer?
     var count = 0

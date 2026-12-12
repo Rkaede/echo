@@ -196,3 +196,82 @@ struct ProfileTuningSection: View {
     }
   }
 }
+
+/// Profile editor: the opt-in live transcription trial. Off by default.
+struct ProfileLiveTranscriptionSection: View {
+  @Binding var profile: Profile
+  @ObservedObject var settings: SettingsManager
+
+  private var config: LiveTranscriptionConfig? { profile.liveTranscriptionConfig }
+
+  private var enabled: Binding<Bool> {
+    Binding(
+      get: { config != nil },
+      set: { on in
+        profile.liveTranscription = on
+          ? LiveTranscriptionConfig(
+            model: .scribeV3Live,
+            route: settings.hasElevenLabsAPIKey ? .elevenLabs : .openRouter
+          ).storageValue
+          : ""
+      })
+  }
+
+  private func update(_ change: (inout LiveTranscriptionConfig) -> Void) {
+    guard var current = config else { return }
+    change(&current)
+    profile.liveTranscription = LiveTranscriptionConfig(
+      model: current.model, route: current.route, nativeEditing: current.nativeEditing
+    ).storageValue
+  }
+
+  var body: some View {
+    Section("Live transcription (trial)") {
+      Toggle("Transcribe while I speak", isOn: enabled)
+      SettingsCaption(
+        "Sends your audio as you speak, so the text is ready sooner when you stop. Audio leaves this Mac during the recording, even if you then cancel it or it turns out to be silence. The recording is still kept on this Mac and uploaded as usual if the live text does not arrive in time."
+      )
+      if let config {
+        Picker(
+          "Model",
+          selection: Binding(get: { config.model }, set: { model in update { $0.model = model } })
+        ) {
+          ForEach(LiveTranscriptionModel.allCases) { Text($0.label).tag($0) }
+        }
+        Picker(
+          "Through",
+          selection: Binding(get: { config.route }, set: { route in update { $0.route = route } })
+        ) {
+          ForEach(LiveTranscriptionRoute.allCases) { Text($0.label).tag($0) }
+        }
+        if settings.liveTranscriptionKey(for: config.route) == nil {
+          SettingsWarning(
+            config.route == .elevenLabs
+              ? "Add your ElevenLabs API key in Providers settings. Until then this profile uploads the recording after you stop."
+              : "Add your OpenRouter API key in Providers settings. Until then this profile uploads the recording after you stop."
+          )
+        }
+        if config.route == .openRouter {
+          SettingsCaption(
+            "OpenRouter's realtime API is in public alpha and may need preview access. Billed by session time (USD 0.22 an hour listed), from the start of the recording until the text arrives."
+          )
+        }
+        if config.route == .elevenLabs {
+          Toggle(
+            "Let ElevenLabs tidy the text",
+            isOn: Binding(
+              get: { config.nativeEditing }, set: { on in update { $0.nativeEditing = on } })
+          )
+          SettingsCaption(
+            "Experimental. Removes filler words and fixes punctuation in place of clean-up, for a 30% premium billed for at least 10 seconds per segment. The text as heard is kept in History."
+          )
+        }
+        if profile.liveTranscriptionConfig != nil && settings.autoPickProfile {
+          SettingsCaption(
+            "When Echo picks the profile from the screen, the recording is uploaded after you stop instead, because the profile is not known while you speak."
+          )
+        }
+      }
+    }
+  }
+}

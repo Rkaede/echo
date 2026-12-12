@@ -48,6 +48,14 @@ struct Profile: Identifiable, Codable, Equatable {
     /// off with my first name"). Kept apart from the clean-up prompt, which says the opposite
     /// of what a writer needs: never to answer or act on what was said.
     var composeInstructions: String = ""
+    /// Added in schema v11. Off (empty) by default. When set (`LiveTranscriptionConfig`), audio
+    /// is streamed for transcription while the user speaks, and the recording is uploaded as
+    /// usual if the stream fails.
+    var liveTranscription: String = ""
+
+    var liveTranscriptionConfig: LiveTranscriptionConfig? {
+        LiveTranscriptionConfig(storageValue: liveTranscription)
+    }
 }
 
 struct AppAssignment: Identifiable, Codable, Equatable {

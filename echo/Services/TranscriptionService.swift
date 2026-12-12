@@ -36,6 +36,12 @@ class TranscriptionService: ObservableObject {
   /// Set when a profile was picked for this dictation, to put the user's own choice back.
   private var routedProfile: (from: String, to: String)?
 
+  /// The waits of the dictation being recorded, from the start shortcut on.
+  private var latency: DictationLatency?
+  /// The live transcription streaming the current recording, when its profile opts in.
+  private var liveSession: LiveTranscriptionSession?
+  private var liveProfileObserver: AnyCancellable?
+
   init(appState: AppState) {
     // The waveform reads mic levels straight from AudioLevelMeter, so nothing is forwarded
     // into AppState here.
@@ -57,13 +63,19 @@ class TranscriptionService: ObservableObject {
 
   /// - Parameter pickProfile: the recording was started with fn rather than a profile's own
   ///   shortcut, so Echo may choose the profile from what is on screen.
+  /// - Parameter triggerUptime: when the shortcut that started this was seen
+  ///   (`MonotonicClock`), so start latency includes the hop to the main actor. Nil starts
+  ///   the clock now.
   func startRecording(
     mode: RecordingMode = .toggle,
     pickProfile: Bool = false,
+    triggerUptime: TimeInterval? = nil,
     shouldPlayStartSound: () -> Bool = { true }
   ) async -> TranscriptionServiceResult {
     log("------------------------------------------------------", category: loggerCategory, level: .info)
     log("startRecording called with mode: \(mode)", category: loggerCategory, level: .info)
+    latency = DictationLatency(startTrigger: triggerUptime ?? MonotonicClock.now())
+    endLiveSession(.abandoned("a new recording started"))
 
     // Cancel any in-flight transcription task from a previous session
     transcriptionTask?.cancel()
@@ -122,19 +134,21 @@ class TranscriptionService: ObservableObject {
       // This configures the audio device for input mode
       recordingStartTime = Date()
       try await audioRecorder.startRecording()
+      let inputIsWireless = markMicReady()
 
       // Update current input device in AppState
       appState.currentInputDevice = audioRecorder.getCurrentInputDevice()
 
       log("Recording started successfully", category: loggerCategory, level: .info)
       appState.updateStatus(.recording)
+      beginLiveTranscription()
 
       // Bluetooth inputs need time to stabilize in input mode before the start sound
       // plays — playing too early triggers "reconfig pending" errors. Wired inputs
       // don't mode-switch, so they only wait a frame: enough for the overlay to show
       // "Speak now" before the playback engine's cold start blocks the main thread.
       let startSoundDelay = Self.recordingStartSoundSettleDelayNanoseconds(
-        inputIsWireless: audioRecorder.isCurrentCaptureInputWireless()
+        inputIsWireless: inputIsWireless
       ) ?? Self.overlayRenderYieldNanoseconds
       try? await Task.sleep(nanoseconds: startSoundDelay)
 
@@ -161,8 +175,10 @@ class TranscriptionService: ObservableObject {
           log("Retrying recording after cleanup", category: loggerCategory, level: .info)
           recordingStartTime = Date()
           try await audioRecorder.startRecording()
+          markMicReady()
           appState.currentInputDevice = audioRecorder.getCurrentInputDevice()
           appState.updateStatus(.recording)
+          beginLiveTranscription()
 
           return .success(())
         } catch {
@@ -176,7 +192,12 @@ class TranscriptionService: ObservableObject {
     }
   }
 
-  func stopRecordingAndTranscribe() async -> TranscriptionServiceResult {
+  /// - Parameter triggerUptime: when the stop shortcut was seen (Fn released, or the second
+  ///   press of a toggle), even if it arrived while the recording was still starting.
+  func stopRecordingAndTranscribe(triggerUptime: TimeInterval? = nil) async
+    -> TranscriptionServiceResult
+  {
+    latency?.stopTrigger = triggerUptime ?? MonotonicClock.now()
     let result = await stopAndTranscribe()
     // A profile picked from the screen applies to this dictation only.
     endRouting()
@@ -191,8 +212,13 @@ class TranscriptionService: ObservableObject {
     let targetApp = NSWorkspace.shared.frontmostApplication
     let recordingEndTime = Date()
 
-    guard let audioFileURL = await audioRecorder.stopRecording() else {
+    let recorderStopStart = MonotonicClock.now()
+    let stoppedFileURL = await audioRecorder.stopRecording()
+    latency?.record(.recorderStop, from: recorderStopStart, to: MonotonicClock.now())
+    latency?.firstAudio = audioRecorder.firstAudioUptime
+    guard let audioFileURL = stoppedFileURL else {
       log("Failed to stop recording", category: loggerCategory, level: .error)
+      endLiveSession(.abandoned("the recording could not be stopped"))
       let error = TranscriptionError.recordingStopFailed
       appState.setError(error.localizedDescription)
       return .failure(error)
@@ -200,6 +226,7 @@ class TranscriptionService: ObservableObject {
 
     if isCancelled {
       log("Stop recording aborted due to cancellation", category: loggerCategory, level: .info)
+      endLiveSession(.cancelled)
       audioRecorder.deleteRecording()
       return .success(())
     }
@@ -226,6 +253,7 @@ class TranscriptionService: ObservableObject {
         category: loggerCategory,
         level: .info
       )
+      endLiveSession(.abandoned("no speech in the recording"))
       audioRecorder.deleteRecording()
       notesModeService.discardPendingScreenshot()
       appState.updateStatus(.noSpeechDetected)
@@ -250,11 +278,17 @@ class TranscriptionService: ObservableObject {
         category: loggerCategory, level: .info)
 
     // The profile decides the transcription model, so a pick still on its way is waited for.
+    let routingStart = MonotonicClock.now()
     await finishRouting()
+    latency?.record(.routing, from: routingStart, to: MonotonicClock.now())
+
+    // The stream is used only if it went to the profile that is still active.
+    let live = takeLiveSession()
 
     return await startPipeline(
       audioFileURL: audioFileURL, recordingDuration: recordingDuration, activeApp: activeApp,
-      targetProcessIdentifier: targetProcessIdentifier, contextTask: screenContextTask)
+      targetProcessIdentifier: targetProcessIdentifier, contextTask: screenContextTask,
+      liveSession: live, latency: latency)
   }
 
   /// Transcribes the most recent failed recording again, using the active profile, and
@@ -309,7 +343,9 @@ class TranscriptionService: ObservableObject {
     activeApp: String?,
     targetProcessIdentifier: pid_t?,
     contextTask: Task<ScreenContext?, Never>? = nil,
-    retrying: Bool = false
+    retrying: Bool = false,
+    liveSession: LiveTranscriptionSession? = nil,
+    latency: DictationLatency? = nil
   ) async -> TranscriptionServiceResult {
     let token = UUID()
     transcriptionToken = token
@@ -323,7 +359,9 @@ class TranscriptionService: ObservableObject {
         targetProcessIdentifier: targetProcessIdentifier,
         contextTask: contextTask,
         token: token,
-        retrying: retrying
+        retrying: retrying,
+        liveSession: liveSession,
+        latency: latency
       )
     }
 
@@ -339,6 +377,8 @@ class TranscriptionService: ObservableObject {
 
     // Mark as cancelled to prevent completion of ongoing operations
     isCancelled = true
+    // A cancelled dictation never falls back to an upload or pastes.
+    endLiveSession(.cancelled)
     transcriptionToken = nil
     transcriptionTask?.cancel()
     transcriptionTask = nil
@@ -388,6 +428,125 @@ class TranscriptionService: ObservableObject {
     screenContextTask = nil
 
     return .success(())
+  }
+
+  // MARK: - Latency and live transcription
+
+  /// Notes that capture has started. Returns whether the input is wireless.
+  @discardableResult
+  private func markMicReady() -> Bool {
+    let wireless = audioRecorder.isCurrentCaptureInputWireless()
+    latency?.micReady = audioRecorder.captureStartedUptime ?? MonotonicClock.now()
+    latency?.inputWireless = wireless
+    if let ready = latency?.micReadyLatency {
+      log(
+        String(format: "Mic ready %.0f ms after the shortcut (%@)", ready * 1000, wireless ? "wireless" : "wired"),
+        category: loggerCategory, level: .info)
+    }
+    return wireless
+  }
+
+  /// Starts streaming the recording when the active profile opts in and its key is present.
+  /// Otherwise the recording is uploaded after it stops, as always.
+  private func beginLiveTranscription() {
+    guard let profile = profilesService.activeProfile,
+      let config = profile.liveTranscriptionConfig
+    else { return }
+    // The profile is not settled while Echo is still picking one from the screen, and the
+    // audio must not go to a destination the final profile did not choose.
+    guard routingTask == nil else {
+      log(
+        "Live transcription skipped: the profile is being picked from the screen",
+        category: loggerCategory, level: .info)
+      return
+    }
+    guard let apiKey = settingsManager.liveTranscriptionKey(for: config.route) else {
+      log(
+        "Live transcription skipped: no \(config.route.label) key", category: loggerCategory,
+        level: .warning)
+      return
+    }
+    guard let url = audioRecorder.activeRecordingURL, let latency else { return }
+
+    let session = LiveTranscriptionSession(
+      config: config, recordingURL: url, recordingID: latency.sessionID,
+      transport: URLSessionRealtimeTransport(request: config.request(apiKey: apiKey)))
+    liveSession = session
+    Task { await session.start() }
+    log(
+      "Live transcription started: \(config.model.label) through \(config.route.label)",
+      category: loggerCategory, level: .info)
+
+    // A profile change mid-recording stops the stream at once; the recording is then
+    // transcribed with whichever profile is active when it stops.
+    let profileID = profile.id
+    liveProfileObserver = profilesService.$activeProfile
+      .dropFirst()
+      .sink { [weak self] next in
+        guard next?.id != profileID || next?.liveTranscriptionConfig != config else { return }
+        self?.endLiveSession(.abandoned("the profile changed while recording"))
+      }
+  }
+
+  /// Hands the live session to the pipeline, if it still matches the active profile.
+  private func takeLiveSession() -> LiveTranscriptionSession? {
+    liveProfileObserver = nil
+    guard let session = liveSession else { return nil }
+    liveSession = nil
+    guard profilesService.activeProfile?.liveTranscriptionConfig == session.config else {
+      Task { await session.cancel(.abandoned("the profile changed while recording")) }
+      return nil
+    }
+    return session
+  }
+
+  /// Stops the live stream, if any. Nothing from it will be used.
+  private func endLiveSession(_ reason: LiveTranscriptionSession.Failure) {
+    liveProfileObserver = nil
+    guard let session = liveSession else { return }
+    liveSession = nil
+    Task { await session.cancel(reason) }
+  }
+
+  /// The live transcript, or nil when the stream did not deliver one in time. Cancelling the
+  /// pipeline cancels the stream.
+  private func finishLive(_ session: LiveTranscriptionSession) async -> LiveTranscriptionSession.Outcome? {
+    let result = await withTaskCancellationHandler {
+      await session.finish()
+    } onCancel: {
+      Task { await session.cancel(.cancelled) }
+    }
+    switch result {
+    case .success(let outcome):
+      // Silence the stream heard nothing in, though the level meter heard speech: trust the
+      // recording and upload it.
+      guard !outcome.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        log("Live transcription returned no text; uploading the recording", category: loggerCategory, level: .warning)
+        return nil
+      }
+      return outcome
+    case .failure(let failure):
+      if failure != .cancelled {
+        log(
+          "Live transcription failed (\(failure.logDescription)); uploading the recording",
+          category: loggerCategory, level: .warning)
+      }
+      return nil
+    }
+  }
+
+  /// Logs a dictation's latency and, with History on, stores it on its row.
+  private func finishLatency(
+    _ trace: DictationLatency?, historySave: (id: UUID, task: Task<Bool, Never>)?,
+    recordStopToPaste: Bool
+  ) {
+    guard let trace else { return }
+    log("Latency: \(trace.logDescription)", category: "Latency", level: .info)
+    if let historySave, settingsManager.enableHistory {
+      historyManager.saveLatency(
+        id: historySave.id, latency: trace, recordStopToPaste: recordStopToPaste,
+        after: historySave.task)
+    }
   }
 
   // MARK: - Screen context and profile picking
@@ -515,9 +674,18 @@ class TranscriptionService: ObservableObject {
     targetProcessIdentifier: pid_t?,
     contextTask: Task<ScreenContext?, Never>? = nil,
     token: UUID,
-    retrying: Bool = false
+    retrying: Bool = false,
+    liveSession: LiveTranscriptionSession? = nil,
+    latency: DictationLatency? = nil
   ) async -> TranscriptionServiceResult {
     let localToken = token
+    // Retries are not timed: they have no shortcut, and would skew the figures.
+    var trace = retrying ? nil : latency
+    var historySave: (id: UUID, task: Task<Bool, Never>)?
+    var stopToPasteCounts = false
+    defer {
+      finishLatency(trace, historySave: historySave, recordStopToPaste: stopToPasteCounts)
+    }
 
     func shouldContinue(stage: String) -> Bool {
       if Task.isCancelled {
@@ -555,11 +723,40 @@ class TranscriptionService: ObservableObject {
       log("Starting transcription", category: loggerCategory, level: .info)
       transcriptionStartTime = Date()
       let uploadStartTime = Date()
+      let transcriptionClockStart = MonotonicClock.now()
 
-      // Choose model from active profile when available
-      let (resultWithTiming, modelToUse) = try await transcribeRecording(
-        audioFileURL: audioFileURL, model: requestedModel,
-        recordingDuration: recordingDuration)
+      // A live transcription, when one streamed this recording, is used if it delivers in
+      // time; otherwise the recording is uploaded exactly as without it.
+      var transcribed: (TranscriptionResultWithTiming, String)?
+      var liveEditedText: String?
+      if let liveSession {
+        if let outcome = await finishLive(liveSession) {
+          transcribed = (
+            TranscriptionResultWithTiming(
+              result: TranscriptionResult(
+                text: outcome.text, language: nil, duration: recordingDuration, segments: nil),
+              uploadTime: 0, downloadTime: 0, totalNetworkTime: outcome.stopToFinal),
+            liveSession.config.historyModelID
+          )
+          liveEditedText = outcome.editedText
+          trace?.path = .live
+          trace?.record(.liveSocketReady, outcome.socketReady)
+          trace?.record(.liveFirstPartial, outcome.firstPartial)
+          trace?.record(.liveStopToFinal, outcome.stopToFinal)
+        } else {
+          trace?.path = .liveFallback
+          // Cancelled while waiting: never fall back or paste.
+          guard shouldContinue(stage: "live transcription") else { return .success(()) }
+        }
+      }
+      if transcribed == nil {
+        transcribed = try await transcribeRecording(
+          audioFileURL: audioFileURL, model: requestedModel,
+          recordingDuration: recordingDuration)
+      }
+      let (resultWithTiming, modelToUse) = transcribed!
+      trace?.record(.transcription, from: transcriptionClockStart, to: MonotonicClock.now())
+      trace?.record(http: resultWithTiming.httpTiming)
 
       if !shouldContinue(stage: "transcription response") {
         log(
@@ -631,12 +828,13 @@ class TranscriptionService: ObservableObject {
       case .notes, .steer:
         usesScreen = false
       }
+      let contextWaitStart = MonotonicClock.now()
       let screenContext = usesScreen ? await contextTask?.value : nil
+      if usesScreen { trace?.record(.contextWait, from: contextWaitStart, to: MonotonicClock.now()) }
       let contextBlock = screenContext?.promptBlock()
 
       // Save successful transcription to history if enabled. The cleaned text is added to
       // the same row after post-processing.
-      var historySave: (id: UUID, task: Task<Bool, Never>)?
       if let historyKind = route.historyKind, !transcribedText.isEmpty,
         settingsManager.enableHistory
       {
@@ -648,8 +846,10 @@ class TranscriptionService: ObservableObject {
         // Save audio file if enabled and we have the recording file
         var audioFileReference: String? = nil
         if settingsManager.saveAudioWithHistory {
+          let copyStart = MonotonicClock.now()
           audioFileReference = AudioStorageManager.shared.saveAudioFile(
             from: audioFileURL, transcriptionId: historyEntryId)
+          trace?.record(.historyAudioCopy, from: copyStart, to: MonotonicClock.now())
 
           if audioFileReference != nil {
             log("Saved audio file for history entry", category: loggerCategory, level: .debug)
@@ -748,8 +948,18 @@ class TranscriptionService: ObservableObject {
         }
 
       case .notes, .dictate:
-        // Optional post-processing based on active profile
-        if let profile, profile.postProcessingEnabled, !transcribedText.isEmpty {
+        if let liveEditedText, !liveEditedText.isEmpty {
+          // ElevenLabs already tidied the text, so it is not cleaned up a second time. The
+          // text as heard stays in History.
+          finalText = liveEditedText
+          appState.transcriptionText = liveEditedText
+          if let historySave {
+            historyManager.savePostProcessing(
+              id: historySave.id, text: liveEditedText,
+              model: LiveTranscriptionConfig.nativeEditingModelID, duration: 0,
+              after: historySave.task)
+          }
+        } else if let profile, profile.postProcessingEnabled, !transcribedText.isEmpty {
           appState.updateStatus(.postProcessing)
           let ppModel = PostProcessingModelOption.resolve(
             profile.postProcessingModel,
@@ -757,6 +967,9 @@ class TranscriptionService: ObservableObject {
             hasOpenRouterKey: settingsManager.hasAPIKey(for: .openRouter)
           ).value
           let cleanupStart = Date()
+          let cleanupClockStart = MonotonicClock.now()
+          // Failed attempts count too: the user waited for them.
+          defer { trace?.record(.cleanup, from: cleanupClockStart, to: MonotonicClock.now()) }
           do {
             let processed = try await postProcessor.processText(
               transcribedText, promptTemplate: profile.postProcessingPrompt,
@@ -797,9 +1010,16 @@ class TranscriptionService: ObservableObject {
           let outcome = await pasteService.pasteToFocusedApp(
             finalText, targetProcessIdentifier: targetProcessIdentifier,
             restoreClipboard: settingsManager.restoreClipboard)
+          let pasteTiming = pasteService.lastTiming
+          trace?.record(.pasteRestoreWait, pasteTiming.restoreWait)
+          trace?.record(.pasteModifierWait, pasteTiming.modifierWait)
+          trace?.record(.paste, pasteTiming.total)
+          trace?.pastePosted = pasteTiming.postedAt
           guard shouldContinue(stage: "paste result") else { return .success(()) }
           switch outcome {
           case .posted:
+            // Only dictations count towards stop-to-paste: written text waits for a writer.
+            stopToPasteCounts = route == .dictate
             soundManager.playTranscriptionCompleteSound()
             // See whether the user keeps the text or corrects it (`EditObserver`).
             if settingsManager.learnFromEdits, let historySave, let targetProcessIdentifier {
@@ -850,8 +1070,10 @@ class TranscriptionService: ObservableObject {
       let transcriptionError = TranscriptionError.transcriptionFailed(error)
       // Statistics counts failures per model. The row has no text, so History leaves it out.
       if settingsManager.enableHistory {
-        historyManager.saveTranscription(
+        let failedID = UUID()
+        historySave = (failedID, historyManager.saveTranscription(
           TranscriptionHistory(
+            id: failedID,
             transcribedText: "",
             duration: recordingDuration,
             modelUsed: requestedModel,
@@ -861,7 +1083,7 @@ class TranscriptionService: ObservableObject {
             didFail: true,
             errorMessage: error.localizedDescription,
             profileId: profilesService.activeProfile?.id,
-            requestedModel: requestedModel))
+            requestedModel: requestedModel)))
       }
       // Keep the recording so it can be retried; a long dictation is too costly to lose.
       if retrying || failedRecordings.save(audioFileURL) != nil {
