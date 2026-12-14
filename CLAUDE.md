@@ -200,7 +200,7 @@ The codebase follows MVVM pattern with clear separation:
    - `AssistantModelOption.swift` - Models for writing, agents and prompt tuning (Claude on Anthropic or through OpenRouter, GPT OSS 120B on Groq), and which provider each is reached through (`routes`)
    - `AssistantRecords.swift` - `PromptTuningRun` and `AgentTask`, the rows behind prompt tuning and the Agents window
    - `DictationLatency.swift` - A dictation's waits from the shortcut to the paste, on one monotonic clock (`MonotonicClock`)
-   - `LiveTranscription.swift` - Live models and routes, a profile's `LiveTranscriptionConfig`, and the Scribe realtime messages (`ScribeProtocol`, `ScribeEvent`, `ScribeTranscript`)
+   - `LiveTranscription.swift` - Live models and routes, a profile's `LiveTranscriptionConfig`, `TranscriptionChoice` (the profile editor's one model list: live models and upload models; a live choice keeps the upload model as its fallback), and the Scribe realtime messages (`ScribeProtocol`, `ScribeEvent`, `ScribeTranscript`)
 
 2. **ViewModels/** - Orchestration and business logic
    - `TranscriptionViewModel.swift` - Main workflow controller that coordinates recording, API calls, and pasting
@@ -213,7 +213,7 @@ The codebase follows MVVM pattern with clear separation:
    - `HistoryView.swift` - Transcription history browser with search and audio playback
    - `StatisticsView.swift` - Settings › Statistics: totals, dictation length, then speed and failure rates for transcription models and for clean-up models
    - `AssistantSettingsView.swift` - Settings › Assistant: learning from edits, writing, drafts, agents and screen reading
-   - `ProfileAssistantSections.swift` - Profile editor sections for the mode, writing instructions and prompt tuning
+   - `ProfileAssistantSections.swift` - The profile editor's sections (transcription, writing, prompt tuning). Each is one line showing its setting (`ProfileSectionRow`) and opens in place, one at a time
    - `DraftPanel.swift` - The floating draft above the recording pill; it never takes focus
    - `NoteWindowController.swift` - Shows an exported note (`note.html`) in a WKWebView window; the page's delete and undo buttons message Echo through the `note` handler
    - `AgentsView.swift` - The Agents window (menu bar › Agents) listing spoken tasks and their results

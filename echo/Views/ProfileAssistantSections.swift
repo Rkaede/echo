@@ -1,90 +1,230 @@
 import SwiftUI
 
-/// Profile editor: whether the profile pastes what is said or writes from it.
-struct ProfileModeSection: View {
+/// The parts of the profile editor that open in place. One is open at a time.
+enum ProfileEditorSection: Hashable {
+  case transcription
+  case cleanup
+  case tuning
+  case writing
+}
+
+/// One line of the profile editor: a section's name and what it is set to. Clicking it shows
+/// the section's controls as the rows underneath and closes whichever section was open.
+struct ProfileSectionRow<Content: View>: View {
+  let title: String
+  let summary: String
+  let section: ProfileEditorSection
+  @Binding var expanded: ProfileEditorSection?
+  @ViewBuilder var content: () -> Content
+
+  private var isOpen: Bool { expanded == section }
+
+  var body: some View {
+    Button {
+      withAnimation(.easeInOut(duration: 0.15)) {
+        expanded = isOpen ? nil : section
+      }
+    } label: {
+      HStack(spacing: 12) {
+        Text(title)
+          .fontWeight(.medium)
+        Spacer(minLength: 12)
+        Text(summary)
+          .foregroundColor(.secondary)
+          .lineLimit(1)
+          .truncationMode(.tail)
+        Image(systemName: "chevron.right")
+          .font(.caption.weight(.semibold))
+          .foregroundColor(.secondary)
+          .rotationEffect(.degrees(isOpen ? 90 : 0))
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(title)
+    .accessibilityValue("\(summary), \(isOpen ? "expanded" : "collapsed")")
+
+    if isOpen {
+      content()
+    }
+  }
+}
+
+/// Profile editor, Transcription: one list of every model, live or uploaded. A live model also
+/// asks where the recording goes when the live text does not arrive.
+struct ProfileTranscriptionRows: View {
   @Binding var profile: Profile
   @ObservedObject var settings: SettingsManager
 
+  private var config: LiveTranscriptionConfig? { profile.liveTranscriptionConfig }
+
+  private var uploadModel: ModelOption? {
+    TranscriptionData.modelOptions.first { $0.value == profile.transcriptionModel }
+  }
+
+  private var choice: Binding<TranscriptionChoice> {
+    Binding(
+      get: { TranscriptionChoice(profile: profile) },
+      set: { $0.apply(to: &profile) })
+  }
+
+  /// What the row shows while the section is closed.
+  static func summary(for profile: Profile) -> String {
+    if let config = profile.liveTranscriptionConfig {
+      return "\(config.model.label) · as you speak"
+    }
+    return TranscriptionData.modelOptions.first { $0.value == profile.transcriptionModel }?.label
+      ?? profile.transcriptionModel
+  }
+
   var body: some View {
-    Section {
-      Picker("Mode", selection: $profile.mode) {
-        ForEach(ProfileMode.allCases) { mode in
-          Text(mode.label).tag(mode)
+    Picker("Model", selection: choice) {
+      Section("As you speak") {
+        ForEach(TranscriptionChoice.liveChoices, id: \.self) { choice in
+          if case .live(let model, let route) = choice {
+            Text("\(model.label) · \(route.label)").tag(choice)
+          }
         }
       }
-      .pickerStyle(.segmented)
-
-      SettingsCaption(
-        profile.mode == .compose
-          ? "Say what you want written, like “tell her Thursday works but push it to three”. Echo reads the window you are in and writes it for you."
-          : "Pastes what you say."
-      )
-
-      // Only asked for once the setting that uses it is on.
-      if settings.autoPickProfile {
-        TextField(
-          "Use when", text: $profile.routingHint,
-          prompt: Text("Slack and Messages, short casual replies")
-        )
-        .autocorrectionDisabled()
+      Section("After you stop") {
+        uploadOptions { TranscriptionChoice.upload($0) }
       }
     }
+    .pickerStyle(.menu)
+
+    if let config {
+      Picker("If the live text is late, upload to", selection: $profile.transcriptionModel) {
+        uploadOptions { $0 }
+      }
+      .pickerStyle(.menu)
+
+      if settings.liveTranscriptionKey(for: config.route) == nil {
+        SettingsWarning(
+          "Add your \(config.route == .elevenLabs ? "ElevenLabs" : "OpenRouter") API key in Providers settings. Until then this profile uploads the recording after you stop."
+        )
+      }
+      if let uploadModel {
+        MissingKeyNote(provider: uploadModel.provider, settings: settings)
+      }
+
+      if config.route == .elevenLabs {
+        Toggle(
+          isOn: Binding(
+            get: { config.nativeEditing },
+            set: { on in
+              profile.liveTranscription = LiveTranscriptionConfig(
+                model: config.model, route: config.route, nativeEditing: on
+              ).storageValue
+            })
+        ) {
+          Text("Let ElevenLabs tidy the text")
+          Text("Experimental. Replaces clean-up, for a 30% premium.")
+        }
+        .help(
+          "Removes filler words and fixes punctuation in place of clean-up, billed for at least 10 seconds per segment. The text as heard is kept in History."
+        )
+      }
+
+      SettingsCaption(liveCaption(for: config))
+    } else if let uploadModel {
+      MissingKeyNote(provider: uploadModel.provider, settings: settings)
+      SettingsCaption(Self.facts(for: uploadModel))
+        .help(uploadModel.description)
+    }
+  }
+
+  private func uploadOptions<Tag: Hashable>(tag: @escaping (String) -> Tag) -> some View {
+    ForEach(TranscriptionData.modelOptions, id: \.value) { model in
+      Text("\(model.label) · \(model.provider.displayName)").tag(tag(model.value))
+    }
+  }
+
+  static func facts(for model: ModelOption) -> String {
+    let cost = String(format: "%.3f", model.costPerHour)
+    return
+      "\(model.supportedLanguages) · $\(cost) an hour · \(model.realTimeSpeedFactor)× real time · \(model.wordErrorRate) word errors"
+  }
+
+  private func liveCaption(for config: LiveTranscriptionConfig) -> String {
+    var parts = ["Audio leaves this Mac while you speak, even if you then cancel or say nothing."]
+    if config.route == .openRouter {
+      parts.append(
+        "OpenRouter's realtime API is in alpha and may need preview access. It bills by session time (USD 0.22 an hour listed)."
+      )
+    }
+    if settings.autoPickProfile {
+      parts.append(
+        "When Echo picks the profile from the screen, the recording is uploaded after you stop instead."
+      )
+    }
+    return parts.joined(separator: " ")
   }
 }
 
 /// Profile editor, compose mode: what the writer should keep to.
-struct ProfileWritingSection: View {
+struct ProfileWritingRows: View {
   @Binding var profile: Profile
   @ObservedObject var settings: SettingsManager
 
-  private var model: AssistantModelOption? {
+  private var model: AssistantModelOption? { Self.model(settings) }
+
+  static func model(_ settings: SettingsManager) -> AssistantModelOption? {
     AssistantModelOption.resolve(settings.writingModel, keys: settings.providersWithKeys)
   }
 
   var body: some View {
-    Section("Writing") {
-      VStack(alignment: .leading, spacing: 8) {
-        Text("Instructions")
-          .font(.subheadline)
-          .fontWeight(.medium)
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Instructions")
+        .font(.subheadline)
+        .fontWeight(.medium)
 
-        TextEditor(text: $profile.composeInstructions)
-          .textEditorStyle(.plain)
-          .font(.body)
-          .frame(minHeight: 60)
-          .scrollIndicators(.never)
-          .padding(10)
-          .background(.background)
-          .clipShape(RoundedRectangle(cornerRadius: 6))
-          .overlay(
-            RoundedRectangle(cornerRadius: 6)
-              .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
-          )
+      ProfileTextEditor(text: $profile.composeInstructions, minHeight: 60)
 
-        SettingsCaption(
-          "Optional. Anything Echo should keep to when it writes with this profile, such as a sign-off or how formal to be."
-        )
-      }
+      SettingsCaption(
+        "Optional. Say what you want written, like “tell her Thursday works but push it to three”, and Echo writes it from the window you are in. Add anything it should keep to here, such as a sign-off or how formal to be."
+      )
+    }
 
-      if let model {
-        LabeledContent("Model", value: model.label)
-      } else {
-        SettingsWarning(
-          "Add an OpenRouter or Groq API key in Providers settings to write with this profile.")
-      }
+    // The section's own line already names the model.
+    if model == nil {
+      SettingsWarning(
+        "Add an OpenRouter or Groq API key in Providers settings to write with this profile.")
     }
   }
 }
 
-/// Profile editor: lets Echo improve the clean-up prompt from the user's corrections, and
-/// shows what the last attempt did.
-struct ProfileTuningSection: View {
+/// The bordered text box for a profile's prompt or writing instructions.
+struct ProfileTextEditor: View {
+  @Binding var text: String
+  let minHeight: CGFloat
+
+  var body: some View {
+    TextEditor(text: $text)
+      .textEditorStyle(.plain)
+      .font(.body)
+      .frame(minHeight: minHeight)
+      .scrollIndicators(.never)
+      .padding(10)
+      .background(.background)
+      .clipShape(RoundedRectangle(cornerRadius: 6))
+      .overlay(
+        RoundedRectangle(cornerRadius: 6)
+          .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+      )
+  }
+}
+
+/// Profile editor, Prompt tuning: lets Echo improve the clean-up prompt from the user's
+/// corrections, shows what the last attempt did, and offers the same review to a coding agent.
+struct ProfileTuningRows: View {
   @Binding var profile: Profile
   @ObservedObject var settings: SettingsManager
   @ObservedObject private var tuner = PromptTuner.shared
   @ObservedObject private var profilesService = ProfilesService.shared
   @State private var runs: [PromptTuningRun] = []
   @State private var errorMessage: String?
+  @State private var copiedReviewPrompt = false
+  @State private var copyFeedbackTask: Task<Void, Never>?
 
   private var isRunning: Bool { tuner.runningProfileIDs.contains(profile.id) }
   private var latest: PromptTuningRun? { runs.first }
@@ -96,54 +236,75 @@ struct ProfileTuningSection: View {
   }
 
   var body: some View {
-    Section {
-      Toggle("Learn from my corrections", isOn: $profile.autoTuneEnabled)
-
-      SettingsCaption(
+    Toggle("Learn from my corrections", isOn: $profile.autoTuneEnabled)
+      .help(
         "About once a day, Echo rewrites this prompt from the edits you make after pasting. It keeps the new prompt only if it makes fewer errors on dictations it was not written from."
       )
-
-      if !settings.enableHistory || !settings.learnFromEdits {
-        SettingsWarning(
-          settings.enableHistory
-            ? "“Learn from my edits” is off in Assistant settings, so there are no corrections to learn from."
-            : "History is off, so Echo is not keeping your corrections. Enable it in History settings."
-        )
+      .task(id: tuner.revision) {
+        runs = await tuner.runs(profileID: profile.id)
       }
+      .onDisappear { copyFeedbackTask?.cancel() }
 
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
-        Text(statusText)
-          .font(.caption)
-          .foregroundColor(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-
-        if let latest, latest.isInEffect {
-          Button("Undo") { undo(latest) }
-            .buttonStyle(.bordered)
-            .disabled(isRunning)
-        }
-
-        Button(action: tuneNow) {
-          // Both labels are laid out, so the button keeps its width while it works.
-          ZStack {
-            Text("Tune Now").opacity(isRunning ? 0 : 1)
-            ProgressView().controlSize(.small).opacity(isRunning ? 1 : 0)
-          }
-        }
-        .buttonStyle(.bordered)
-        .disabled(isRunning || hasUnsavedPrompt)
-        .help(hasUnsavedPrompt ? "Save your changes to the prompt first" : "")
-      }
-
-      if let errorMessage {
-        Text(errorMessage)
-          .font(.caption)
-          .foregroundColor(.red)
-      }
+    if !settings.enableHistory || !settings.learnFromEdits {
+      SettingsWarning(
+        settings.enableHistory
+          ? "“Learn from my edits” is off in Assistant settings, so there are no corrections to learn from."
+          : "History is off, so Echo is not keeping your corrections. Enable it in History settings."
+      )
     }
-    .task(id: tuner.revision) {
-      runs = await tuner.runs(profileID: profile.id)
+
+    HStack(alignment: .firstTextBaseline, spacing: 12) {
+      Text(statusText)
+        .font(.caption)
+        .foregroundColor(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+      if let latest, latest.isInEffect {
+        Button("Undo") { undo(latest) }
+          .buttonStyle(.bordered)
+          .disabled(isRunning)
+      }
+
+      Button(action: tuneNow) {
+        // Both labels are laid out, so the button keeps its width while it works.
+        ZStack {
+          Text("Tune Now").opacity(isRunning ? 0 : 1)
+          ProgressView().controlSize(.small).opacity(isRunning ? 1 : 0)
+        }
+      }
+      .buttonStyle(.bordered)
+      .disabled(isRunning || hasUnsavedPrompt)
+      .help(hasUnsavedPrompt ? "Save your changes to the prompt first" : "")
+    }
+
+    if let errorMessage {
+      Text(errorMessage)
+        .font(.caption)
+        .foregroundColor(.red)
+    }
+
+    HStack(alignment: .firstTextBaseline, spacing: 12) {
+      Text("Or have a coding agent review this profile's history.")
+        .font(.caption)
+        .foregroundColor(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+      Button(action: copyCleanupReviewPrompt) {
+        ZStack {
+          Label("Copy Instructions", systemImage: "doc.on.clipboard")
+            .opacity(copiedReviewPrompt ? 0 : 1)
+          Label("Copied", systemImage: "checkmark")
+            .opacity(copiedReviewPrompt ? 1 : 0)
+        }
+        .animation(.easeInOut(duration: 0.15), value: copiedReviewPrompt)
+      }
+      .buttonStyle(.bordered)
+      .fixedSize()
+      .accessibilityLabel(copiedReviewPrompt ? "Copied" : "Copy Instructions")
+      .help(
+        "Paste into a coding agent (like Claude Code or Codex) to review this profile's dictation history, spot misheard terms, and suggest an improved prompt and vocabulary list."
+      )
     }
   }
 
@@ -195,83 +356,25 @@ struct ProfileTuningSection: View {
       }
     }
   }
-}
 
-/// Profile editor: the opt-in live transcription trial. Off by default.
-struct ProfileLiveTranscriptionSection: View {
-  @Binding var profile: Profile
-  @ObservedObject var settings: SettingsManager
-
-  private var config: LiveTranscriptionConfig? { profile.liveTranscriptionConfig }
-
-  private var enabled: Binding<Bool> {
-    Binding(
-      get: { config != nil },
-      set: { on in
-        profile.liveTranscription = on
-          ? LiveTranscriptionConfig(
-            model: .scribeV3Live,
-            route: settings.hasElevenLabsAPIKey ? .elevenLabs : .openRouter
-          ).storageValue
-          : ""
-      })
-  }
-
-  private func update(_ change: (inout LiveTranscriptionConfig) -> Void) {
-    guard var current = config else { return }
-    change(&current)
-    profile.liveTranscription = LiveTranscriptionConfig(
-      model: current.model, route: current.route, nativeEditing: current.nativeEditing
-    ).storageValue
-  }
-
-  var body: some View {
-    Section("Live transcription (trial)") {
-      Toggle("Transcribe while I speak", isOn: enabled)
-      SettingsCaption(
-        "Sends your audio as you speak, so the text is ready sooner when you stop. Audio leaves this Mac during the recording, even if you then cancel it or it turns out to be silence. The recording is still kept on this Mac and uploaded as usual if the live text does not arrive in time."
+  private func copyCleanupReviewPrompt() {
+    let profile = profile
+    copyFeedbackTask?.cancel()
+    copyFeedbackTask = Task {
+      let text = CleanupReviewPrompt.make(
+        profileTitle: profile.title,
+        profileID: profile.id,
+        prompt: profile.postProcessingPrompt,
+        model: PostProcessingModelOption.resolve(profile.postProcessingModel),
+        databasePath: await DatabaseService.shared.databasePath()
       )
-      if let config {
-        Picker(
-          "Model",
-          selection: Binding(get: { config.model }, set: { model in update { $0.model = model } })
-        ) {
-          ForEach(LiveTranscriptionModel.allCases) { Text($0.label).tag($0) }
-        }
-        Picker(
-          "Through",
-          selection: Binding(get: { config.route }, set: { route in update { $0.route = route } })
-        ) {
-          ForEach(LiveTranscriptionRoute.allCases) { Text($0.label).tag($0) }
-        }
-        if settings.liveTranscriptionKey(for: config.route) == nil {
-          SettingsWarning(
-            config.route == .elevenLabs
-              ? "Add your ElevenLabs API key in Providers settings. Until then this profile uploads the recording after you stop."
-              : "Add your OpenRouter API key in Providers settings. Until then this profile uploads the recording after you stop."
-          )
-        }
-        if config.route == .openRouter {
-          SettingsCaption(
-            "OpenRouter's realtime API is in public alpha and may need preview access. Billed by session time (USD 0.22 an hour listed), from the start of the recording until the text arrives."
-          )
-        }
-        if config.route == .elevenLabs {
-          Toggle(
-            "Let ElevenLabs tidy the text",
-            isOn: Binding(
-              get: { config.nativeEditing }, set: { on in update { $0.nativeEditing = on } })
-          )
-          SettingsCaption(
-            "Experimental. Removes filler words and fixes punctuation in place of clean-up, for a 30% premium billed for at least 10 seconds per segment. The text as heard is kept in History."
-          )
-        }
-        if profile.liveTranscriptionConfig != nil && settings.autoPickProfile {
-          SettingsCaption(
-            "When Echo picks the profile from the screen, the recording is uploaded after you stop instead, because the profile is not known while you speak."
-          )
-        }
-      }
+      guard !Task.isCancelled else { return }
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+      copiedReviewPrompt = true
+      try? await Task.sleep(for: .seconds(2))
+      guard !Task.isCancelled else { return }
+      copiedReviewPrompt = false
     }
   }
 }

@@ -127,6 +127,42 @@ struct LiveTranscriptionConfig: Equatable, Hashable {
   }
 }
 
+/// One entry in a profile's transcription model list: a model that transcribes while the user
+/// speaks, or one the recording is uploaded to after they stop. A profile on a live model keeps
+/// its upload model too, for when the live text does not arrive.
+enum TranscriptionChoice: Hashable {
+  case live(LiveTranscriptionModel, LiveTranscriptionRoute)
+  case upload(String)
+
+  /// Every live model on every route, ElevenLabs first for each model.
+  static let liveChoices: [TranscriptionChoice] = LiveTranscriptionModel.allCases.flatMap { model in
+    [LiveTranscriptionRoute.elevenLabs, .openRouter].map { .live(model, $0) }
+  }
+
+  init(profile: Profile) {
+    if let config = profile.liveTranscriptionConfig {
+      self = .live(config.model, config.route)
+    } else {
+      self = .upload(profile.transcriptionModel)
+    }
+  }
+
+  /// Choosing a live model leaves the upload model alone; choosing an upload model turns live
+  /// transcription off.
+  func apply(to profile: inout Profile) {
+    switch self {
+    case .live(let model, let route):
+      profile.liveTranscription = LiveTranscriptionConfig(
+        model: model, route: route,
+        nativeEditing: profile.liveTranscriptionConfig?.nativeEditing ?? false
+      ).storageValue
+    case .upload(let model):
+      profile.transcriptionModel = model
+      profile.liveTranscription = ""
+    }
+  }
+}
+
 // MARK: - Scribe realtime protocol
 
 /// ElevenLabs Scribe's realtime messages, shared by both routes (OpenRouter relays the same

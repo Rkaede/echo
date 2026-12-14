@@ -276,3 +276,50 @@ final class DictationLatencyXCTests: XCTestCase {
     XCTAssertTrue(latency.logDescription.contains("reused=true"))
   }
 }
+
+final class TranscriptionChoiceXCTests: XCTestCase {
+  private func profile(model: String = "whisper-large-v3-turbo", live: String = "") -> Profile {
+    let created = Date(timeIntervalSince1970: 1_797_200_000)
+    return Profile(
+      id: "p1", title: "Coding", isDefault: false, isEnabled: true, shortcut: nil,
+      transcriptionModel: model, postProcessingEnabled: false, postProcessingPrompt: "",
+      postProcessingModel: "", iconName: nil, iconColor: nil, createdAt: created,
+      updatedAt: created, liveTranscription: live)
+  }
+
+  func testChoiceReadsLiveBeforeTheUploadModel() {
+    XCTAssertEqual(TranscriptionChoice(profile: profile()), .upload("whisper-large-v3-turbo"))
+    XCTAssertEqual(
+      TranscriptionChoice(profile: profile(live: "openrouter:scribe_v2_realtime")),
+      .live(.scribeV2Realtime, .openRouter))
+  }
+
+  func testChoosingALiveModelKeepsTheUploadModelAsTheFallback() {
+    var edited = profile(model: "microsoft/mai-transcribe-2.5")
+    TranscriptionChoice.live(.scribeV3Live, .elevenLabs).apply(to: &edited)
+    XCTAssertEqual(edited.transcriptionModel, "microsoft/mai-transcribe-2.5")
+    XCTAssertEqual(edited.liveTranscription, "elevenlabs:scribe_v3_live")
+  }
+
+  func testChoosingAnUploadModelTurnsLiveOff() {
+    var edited = profile(live: "elevenlabs:scribe_v3_live:edit")
+    TranscriptionChoice.upload("whisper-large-v3").apply(to: &edited)
+    XCTAssertEqual(edited.transcriptionModel, "whisper-large-v3")
+    XCTAssertNil(edited.liveTranscriptionConfig)
+  }
+
+  func testTidyingSurvivesAModelChangeButNotAMoveToOpenRouter() {
+    var edited = profile(live: "elevenlabs:scribe_v3_live:edit")
+    TranscriptionChoice.live(.scribeV2Realtime, .elevenLabs).apply(to: &edited)
+    XCTAssertEqual(edited.liveTranscription, "elevenlabs:scribe_v2_realtime:edit")
+    TranscriptionChoice.live(.scribeV2Realtime, .openRouter).apply(to: &edited)
+    XCTAssertEqual(edited.liveTranscription, "openrouter:scribe_v2_realtime")
+  }
+
+  func testEveryLiveModelIsOfferedOnBothRoutes() {
+    XCTAssertEqual(
+      TranscriptionChoice.liveChoices.count,
+      LiveTranscriptionModel.allCases.count * LiveTranscriptionRoute.allCases.count)
+    XCTAssertEqual(Set(TranscriptionChoice.liveChoices).count, TranscriptionChoice.liveChoices.count)
+  }
+}

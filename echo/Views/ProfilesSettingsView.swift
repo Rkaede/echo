@@ -16,58 +16,27 @@ struct ProfilesSettingsView: View {
   @State private var draft: Profile? = nil
   @State private var isNewDraft: Bool = false
   @State private var originalProfile: Profile? = nil
-  @State private var isHoveringBackButton: Bool = false
   @State private var isResettingProfiles: Bool = false
   @State private var isShowingResetConfirmation: Bool = false
-  private let backButtonSide: CGFloat = 28
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       if let binding = bindingForDraft() {
-        // Detail view (draft editor)
-        HStack(spacing: 8) {
-          Button(action: { cancelEditing() }) {
-            Image(systemName: "chevron.left")
-              .foregroundColor(isHoveringBackButton ? .primary : .secondary)
-              .padding(6)
-              .background(
-                RoundedRectangle(cornerRadius: 6)
-                  .fill(isHoveringBackButton ? Color.gray.opacity(0.15) : Color.clear)
-              )
+        ProfileDetailView(
+          profile: binding,
+          isNewDraft: isNewDraft,
+          errorMessage: errorMessage,
+          onBack: cancelEditing,
+          onSave: saveDraft,
+          onDuplicate: {
+            duplicateProfile(binding.wrappedValue)
+            cancelEditing()
+          },
+          onDelete: {
+            deleteProfile(binding.wrappedValue)
+            cancelEditing()
           }
-          .frame(width: backButtonSide, height: backButtonSide)
-          .buttonStyle(.plain)
-          .onHover { hovering in
-            isHoveringBackButton = hovering
-          }
-
-          Text(isNewDraft ? "New Profile" : binding.wrappedValue.title)
-            .font(.headline)
-            .padding(.leading, 4)
-          Spacer()
-
-          Button("Save") { saveDraft() }
-            .buttonStyle(SettingsButton())
-            .settingsButtonStyle(.primary)
-            .keyboardShortcut(.defaultAction)
-        }
-        .profilesHeaderPadding()
-        .padding(.bottom, 12)
-        .padding(.top, 12)
-        .overlay(
-          Rectangle()
-            .frame(height: 1)
-            .foregroundColor(.secondary.opacity(0.1)),
-          alignment: .bottom
         )
-
-        ProfileEditor(profile: binding, isNewDraft: isNewDraft)
-          .settingsPanePadding()
-
-        if let error = errorMessage {
-          Text(error).font(.caption).foregroundColor(.red)
-            .profilesHeaderPadding()
-        }
       } else {
         // List-only view (use Form to avoid nested ScrollView issues)
         VStack(spacing: 0) {
@@ -376,333 +345,252 @@ struct ProfilesSettingsView: View {
   }
 }
 
+/// One profile being edited: a header with its name, icon and shortcut, then its settings.
+struct ProfileDetailView: View {
+  @Binding var profile: Profile
+  let isNewDraft: Bool
+  var errorMessage: String?
+  let onBack: () -> Void
+  let onSave: () -> Void
+  let onDuplicate: () -> Void
+  let onDelete: () -> Void
+  @State private var isHoveringBackButton = false
+  @State private var isConfirmingDelete = false
+  private let backButtonSide: CGFloat = 28
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 8) {
+        Button(action: onBack) {
+          Image(systemName: "chevron.left")
+            .foregroundColor(isHoveringBackButton ? .primary : .secondary)
+            .padding(6)
+            .background(
+              RoundedRectangle(cornerRadius: 6)
+                .fill(isHoveringBackButton ? Color.gray.opacity(0.15) : Color.clear)
+            )
+        }
+        .frame(width: backButtonSide, height: backButtonSide)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back to profiles")
+        .onHover { hovering in
+          isHoveringBackButton = hovering
+        }
+
+        IconPickerView(iconName: $profile.iconName, colorToken: nil, compact: true)
+
+        TextField("Title", text: $profile.title)
+          .textFieldStyle(.plain)
+          .font(.headline)
+          .accessibilityLabel("Profile title")
+
+        ShortcutRecorderView(shortcut: $profile.shortcut)
+          .frame(width: 150)
+          .help("Recording shortcut")
+
+        Menu {
+          Toggle("Default Profile", isOn: $profile.isDefault)
+            .disabled(!profile.isEnabled)
+          Toggle("Enabled", isOn: $profile.isEnabled)
+          if !isNewDraft {
+            Divider()
+            Button("Duplicate", action: onDuplicate)
+            Button("Delete…", role: .destructive) { isConfirmingDelete = true }
+          }
+        } label: {
+          Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("More options")
+
+        Button("Save", action: onSave)
+          .buttonStyle(SettingsButton())
+          .settingsButtonStyle(.primary)
+          .keyboardShortcut(.defaultAction)
+      }
+      .profilesHeaderPadding()
+      .padding(.vertical, 12)
+      .overlay(
+        Rectangle()
+          .frame(height: 1)
+          .foregroundColor(.secondary.opacity(0.1)),
+        alignment: .bottom
+      )
+
+      ProfileEditor(profile: $profile, isNewDraft: isNewDraft)
+        .settingsPanePadding()
+
+      if let errorMessage {
+        Text(errorMessage).font(.caption).foregroundColor(.red)
+          .profilesHeaderPadding()
+      }
+    }
+    .onChange(of: profile.isEnabled) { _, enabled in
+      if !enabled {
+        profile.isDefault = false
+      }
+    }
+    .confirmationDialog(
+      "Delete “\(profile.title)”?",
+      isPresented: $isConfirmingDelete,
+      titleVisibility: .visible
+    ) {
+      Button("Delete Profile", role: .destructive, action: onDelete)
+      Button("Cancel", role: .cancel) {}
+    }
+  }
+}
+
+/// A profile's settings, one line per section. Each line shows what the section is set to and
+/// opens in place, so the whole profile fits the window.
 private struct ProfileEditor: View {
   @Binding var profile: Profile
   let isNewDraft: Bool
-  @FocusState private var isPromptFocused: Bool
   @ObservedObject private var settings = SettingsManager.shared
-  @State private var copiedReviewPrompt = false
-  @State private var copyFeedbackTask: Task<Void, Never>?
-
-  private var selectedModel: ModelOption? {
-    TranscriptionData.modelOptions.first { $0.value == profile.transcriptionModel }
-  }
+  @ObservedObject private var tuner = PromptTuner.shared
+  @State private var expanded: ProfileEditorSection?
+  @State private var latestRun: PromptTuningRun?
 
   private let postProcessingOptions = PostProcessingModelOption.allOptions
+
+  init(profile: Binding<Profile>, isNewDraft: Bool) {
+    _profile = profile
+    self.isNewDraft = isNewDraft
+    // The text is what gets edited most, so its section starts open.
+    _expanded = State(initialValue: profile.wrappedValue.mode == .compose ? .writing : .cleanup)
+  }
 
   private var selectedPostProcessingOption: PostProcessingModelOption? {
     postProcessingOptions.first { $0.value == profile.postProcessingModel }
       ?? PostProcessingModelOption.recommendedOption
   }
 
+  private var cleanupSummary: String {
+    guard profile.postProcessingEnabled else { return "Off" }
+    return selectedPostProcessingOption?.label ?? "On"
+  }
+
+  private var tuningSummary: String {
+    guard profile.autoTuneEnabled else { return "Off" }
+    guard let latestRun, latestRun.isInEffect else { return "Learning from corrections" }
+    let date = (latestRun.finishedAt ?? latestRun.startedAt)
+      .formatted(.dateTime.day().month(.abbreviated))
+    return "Learning · updated \(date)"
+  }
+
   var body: some View {
     Form {
-      Section("General") {
-        TextField(
-          "Title",
-          text: Binding(
-            get: { profile.title },
-            set: { v in profile.title = v }
-          ))
+      Section {
+        Picker("Mode", selection: $profile.mode) {
+          ForEach(ProfileMode.allCases) { mode in
+            Text(mode.label).tag(mode)
+          }
+        }
+        .pickerStyle(.segmented)
 
-        LabeledContent("Icon") {
-          IconPickerView(
-            iconName: Binding(
-              get: { profile.iconName },
-              set: { newValue in profile.iconName = newValue }
-            ),
-            colorToken: nil
+        // Only asked for once the setting that uses it is on.
+        if settings.autoPickProfile {
+          TextField(
+            "Use when", text: $profile.routingHint,
+            prompt: Text("Slack and Messages, short casual replies")
           )
+          .autocorrectionDisabled()
         }
 
-        Toggle("Enabled", isOn: $profile.isEnabled)
-
-        Toggle("Default", isOn: $profile.isDefault)
-          .disabled(!profile.isEnabled)
-        HStack {
-          Text("Recording shortcut")
-          Spacer(minLength: 12)
-          ShortcutRecorderView(
-            shortcut: Binding(
-              get: { profile.shortcut },
-              set: { newValue in profile.shortcut = newValue }
-            )
-          )
-          .frame(maxWidth: 150, alignment: .trailing)
-        }
-      }
-
-      ProfileModeSection(profile: $profile, settings: settings)
-
-      Section("Transcription") {
-        Picker("Model", selection: $profile.transcriptionModel) {
-          ForEach(TranscriptionData.modelOptions, id: \.value) { model in
-            Text("\(model.label) · \(model.provider.displayName)").tag(model.value)
-          }
-        }
-        .pickerStyle(.menu)
-
-        if let model = selectedModel {
-          MissingKeyNote(provider: model.provider, settings: settings)
+        ProfileSectionRow(
+          title: "Transcription",
+          summary: ProfileTranscriptionRows.summary(for: profile),
+          section: .transcription,
+          expanded: $expanded
+        ) {
+          ProfileTranscriptionRows(profile: $profile, settings: settings)
         }
 
-        if let model = selectedModel {
-          VStack(alignment: .leading, spacing: 8) {
-            Text(model.description)
-              .font(.caption)
-              .foregroundColor(.secondary)
-              .padding(.bottom, 4)
-
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8) {
-              GridRow {
-                Text("Languages:")
-                  .font(.caption)
-                  .fontWeight(.semibold)
-                  .gridColumnAlignment(.trailing)
-                Text(model.supportedLanguages)
-                  .font(.caption)
-                  .foregroundColor(.secondary)
-                  .gridColumnAlignment(.leading)
-              }
-
-              GridRow {
-                Text("Cost per Hour:")
-                  .font(.caption)
-                  .fontWeight(.semibold)
-                  .gridColumnAlignment(.trailing)
-                Text("$\(String(format: "%.3f", model.costPerHour))")
-                  .font(.caption)
-                  .foregroundColor(.secondary)
-                  .gridColumnAlignment(.leading)
-              }
-
-              GridRow {
-                Text("Speed Factor:")
-                  .font(.caption)
-                  .fontWeight(.semibold)
-                  .gridColumnAlignment(.trailing)
-                Text("\(model.realTimeSpeedFactor)x real-time")
-                  .font(.caption)
-                  .foregroundColor(.secondary)
-                  .gridColumnAlignment(.leading)
-              }
-
-              GridRow {
-                Text("Word Error Rate:")
-                  .font(.caption)
-                  .fontWeight(.semibold)
-                  .gridColumnAlignment(.trailing)
-                Text(model.wordErrorRate)
-                  .font(.caption)
-                  .foregroundColor(.secondary)
-                  .gridColumnAlignment(.leading)
-              }
-            }
+        if profile.mode == .compose {
+          ProfileSectionRow(
+            title: "Writing",
+            summary: ProfileWritingRows.model(settings)?.label ?? "No model",
+            section: .writing,
+            expanded: $expanded
+          ) {
+            ProfileWritingRows(profile: $profile, settings: settings)
           }
-          .padding(.top, 4)
-        }
-      }
-
-      ProfileLiveTranscriptionSection(profile: $profile, settings: settings)
-
-      if profile.mode == .compose {
-        ProfileWritingSection(profile: $profile, settings: settings)
-      } else {
-        Section {
-          HStack {
-            Text("Post-Processing")
-              .font(.headline)
-            if profile.postProcessingEnabled {
-              HStack(spacing: 2) {
-                Image(systemName: "wand.and.sparkles")
-                Text("AI")
-              }
-              .font(.caption2)
-              .fontWeight(.semibold)
-              .foregroundColor(.purple)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.purple.opacity(0.15))
-              .clipShape(Capsule())
-            }
-            Spacer()
-          }
-          .padding(.bottom, 4)
-
-          Toggle("Enable", isOn: $profile.postProcessingEnabled)
-
-          VStack(alignment: .leading, spacing: 8) {
-            Picker("Model", selection: $profile.postProcessingModel) {
-              ForEach(postProcessingOptions, id: \.value) { option in
-                Text(pickerLabel(for: option))
-                  .tag(option.value)
-                  .disabled(option.disabled)
-              }
-            }
-            .pickerStyle(.menu)
-
-            if let option = selectedPostProcessingOption {
-              Text(option.description)
-                .font(.caption)
-                .foregroundColor(.secondary)
-              if profile.postProcessingEnabled {
-                MissingKeyNote(provider: option.provider, settings: settings)
-              }
-            }
+        } else {
+          ProfileSectionRow(
+            title: "Clean-up", summary: cleanupSummary, section: .cleanup, expanded: $expanded
+          ) {
+            cleanupRows
           }
 
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Prompt")
-              .font(.subheadline)
-              .fontWeight(.medium)
-              .foregroundColor(profile.postProcessingEnabled ? .primary : .secondary)
-
-            TextEditor(
-              text: Binding(
-                get: { profile.postProcessingPrompt },
-                set: { v in profile.postProcessingPrompt = v }
-              )
-            )
-            .focused($isPromptFocused)
-            .textEditorStyle(.plain)
-            .font(.body)
-            .frame(minHeight: 80)
-            .scrollIndicators(.never)
-            .padding(10)
-            .background(.background)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(
-              RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
-            )
-            .allowsHitTesting(profile.postProcessingEnabled)
-            .opacity(profile.postProcessingEnabled ? 1 : 0.55)
-
-            Text(
-              "Sent as system instructions with the transcript as the user message. Include {{TRANSCRIPTION}} to embed the transcript inline instead."
-            )
-            .font(.caption)
-            .foregroundColor(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          }
-          .onChange(of: profile.postProcessingEnabled) { _, enabled in
-            if !enabled {
-              isPromptFocused = false
-            } else {
-              let trimmed = profile.postProcessingModel.trimmingCharacters(
-                in: .whitespacesAndNewlines)
-              if trimmed.isEmpty || !postProcessingOptions.contains(where: { $0.value == trimmed }) {
-                profile.postProcessingModel = PostProcessingModelOption.defaultOption(
-                  hasGroqKey: settings.hasAPIKey,
-                  hasOpenRouterKey: settings.hasOpenRouterAPIKey
-                ).value
-              }
+          if profile.postProcessingEnabled && !isNewDraft {
+            ProfileSectionRow(
+              title: "Prompt tuning", summary: tuningSummary, section: .tuning, expanded: $expanded
+            ) {
+              ProfileTuningRows(profile: $profile, settings: settings)
             }
           }
-
-          Toggle("Use what is on screen", isOn: $profile.usesScreenContext)
-            .disabled(!profile.postProcessingEnabled)
-
-          Text(
-            "Shows the clean-up model the window you are dictating into, so names and terms are spelt the way they appear there."
-          )
-          .font(.caption)
-          .foregroundColor(.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 2)
-      }
-
-      if profile.mode == .dictate && profile.postProcessingEnabled && !isNewDraft {
-        ProfileTuningSection(profile: $profile, settings: settings)
-
-        Section {
-          VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 16) {
-              VStack(alignment: .leading, spacing: 4) {
-                Text("Improve Prompt with an Agent")
-                  .font(.headline)
-                  .foregroundColor(.primary)
-
-                Text(
-                  "Paste into a coding agent (like Claude Code or Codex) to review this profile's dictation history, spot misheard terms, and suggest an improved prompt and vocabulary list."
-                )
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-              }
-
-              Spacer(minLength: 8)
-
-              Button(action: copyCleanupReviewPrompt) {
-                ZStack {
-                  Label("Copy Instructions", systemImage: "doc.on.clipboard")
-                    .opacity(copiedReviewPrompt ? 0 : 1)
-                  Label("Copied", systemImage: "checkmark")
-                    .opacity(copiedReviewPrompt ? 1 : 0)
-                }
-                .animation(.easeInOut(duration: 0.15), value: copiedReviewPrompt)
-              }
-              .buttonStyle(.bordered)
-              .fixedSize()
-              .accessibilityLabel(copiedReviewPrompt ? "Copied" : "Copy Instructions")
-            }
-
-            if !settings.enableHistory {
-              Label(
-                "History is off, so Echo isn't saving dictations to review. Enable it in History settings.",
-                systemImage: "exclamationmark.triangle.fill"
-              )
-              .font(.caption)
-              .foregroundColor(.orange)
-            }
-          }
-          .padding(.vertical, 4)
         }
       }
     }
     .formStyle(.grouped)
+    .task(id: tuner.revision) {
+      guard !isNewDraft else { return }
+      latestRun = await tuner.runs(profileID: profile.id).first
+    }
     .onAppear {
       settings.ensureAPIKeyLoaded()
       profile.iconColor = nil
-      let trimmedModel = profile.postProcessingModel.trimmingCharacters(in: .whitespacesAndNewlines)
-      if trimmedModel.isEmpty
-        || !postProcessingOptions.contains(where: { $0.value == trimmedModel })
-      {
-        profile.postProcessingModel = PostProcessingModelOption.defaultOption(
-          hasGroqKey: settings.hasAPIKey,
-          hasOpenRouterKey: settings.hasOpenRouterAPIKey
-        ).value
+      useDefaultCleanupModelIfUnknown()
+    }
+    .onChange(of: profile.mode) { _, mode in
+      expanded = mode == .compose ? .writing : .cleanup
+    }
+    .onChange(of: profile.postProcessingEnabled) { _, enabled in
+      if enabled { useDefaultCleanupModelIfUnknown() }
+    }
+  }
+
+  @ViewBuilder
+  private var cleanupRows: some View {
+    Toggle("Clean up with AI", isOn: $profile.postProcessingEnabled)
+
+    if profile.postProcessingEnabled {
+      Picker("Model", selection: $profile.postProcessingModel) {
+        ForEach(postProcessingOptions, id: \.value) { option in
+          Text(pickerLabel(for: option))
+            .tag(option.value)
+            .disabled(option.disabled)
+        }
       }
-    }
-    .onDisappear {
-      copyFeedbackTask?.cancel()
-    }
-    .onChange(of: profile.isEnabled) { _, newValue in
-      if !newValue {
-        profile.isDefault = false
+      .pickerStyle(.menu)
+      .help(selectedPostProcessingOption?.description ?? "")
+
+      if let option = selectedPostProcessingOption {
+        MissingKeyNote(provider: option.provider, settings: settings)
+      }
+
+      ProfileTextEditor(text: $profile.postProcessingPrompt, minHeight: 96)
+        .accessibilityLabel("Clean-up prompt")
+        .help(
+          "Sent as system instructions with the transcript as the user message. Include {{TRANSCRIPTION}} to embed the transcript inline instead."
+        )
+
+      Toggle(isOn: $profile.usesScreenContext) {
+        Text("Use what is on screen")
+        Text("So names and terms are spelt the way they appear there.")
       }
     }
   }
 
-  private func copyCleanupReviewPrompt() {
-    let profile = profile
-    copyFeedbackTask?.cancel()
-    copyFeedbackTask = Task {
-      let text = CleanupReviewPrompt.make(
-        profileTitle: profile.title,
-        profileID: profile.id,
-        prompt: profile.postProcessingPrompt,
-        model: PostProcessingModelOption.resolve(profile.postProcessingModel),
-        databasePath: await DatabaseService.shared.databasePath()
-      )
-      guard !Task.isCancelled else { return }
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
-      copiedReviewPrompt = true
-      try? await Task.sleep(for: .seconds(2))
-      guard !Task.isCancelled else { return }
-      copiedReviewPrompt = false
+  private func useDefaultCleanupModelIfUnknown() {
+    let trimmed = profile.postProcessingModel.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty || !postProcessingOptions.contains(where: { $0.value == trimmed }) {
+      profile.postProcessingModel = PostProcessingModelOption.defaultOption(
+        hasGroqKey: settings.hasAPIKey,
+        hasOpenRouterKey: settings.hasOpenRouterAPIKey
+      ).value
     }
   }
 
@@ -713,11 +601,10 @@ private struct ProfileEditor: View {
     }
     return label
   }
-
 }
 
 /// Warns when the selected model's provider has no API key saved.
-private struct MissingKeyNote: View {
+struct MissingKeyNote: View {
   let provider: APIProvider
   @ObservedObject var settings: SettingsManager
 

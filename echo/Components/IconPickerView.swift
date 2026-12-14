@@ -3,6 +3,8 @@ import SwiftUI
 struct IconPickerView: View {
   @Binding var iconName: String?
   let colorToken: String?
+  /// Shows the icon alone, without its name, for a header.
+  var compact = false
 
   @State private var isPopoverPresented = false
   @State private var hoveredOptionID: String?
@@ -41,16 +43,19 @@ struct IconPickerView: View {
             .foregroundColor(.secondary)
         }
 
-        Text(selectedLabel)
-          .foregroundColor(activeSymbol != nil ? .primary : .secondary)
+        if !compact {
+          Text(selectedLabel)
+            .foregroundColor(activeSymbol != nil ? .primary : .secondary)
 
-        Image(systemName: "chevron.up.chevron.down")
-          .font(.system(size: 9, weight: .semibold))
-          .foregroundColor(.secondary)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundColor(.secondary)
+        }
       }
     }
     .buttonStyle(.bordered)
     .accessibilityLabel("Icon: \(selectedLabel)")
+    .help(compact ? "Change icon" : "")
     .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
       popoverContent
     }
