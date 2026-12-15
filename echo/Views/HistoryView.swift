@@ -57,7 +57,22 @@ struct HistoryView: View {
     }
   }
 
+  @State private var listColumnWidth: CGFloat = 0
+  @State private var listContentWidth: CGFloat = 0
+
   private let itemsPerPage = 50
+
+  /// From the list column's edges to the search field and the rows.
+  private static let listInset: CGFloat = 10
+  /// Matches the audio controls under the text.
+  private static let detailInset: CGFloat = 16
+
+  /// The width an always-visible scroll bar takes from the list, or 0 when scroll bars float
+  /// over it. The bar then fills the right margin, so the rows still end where search does.
+  /// Measured, because the system can report its scroll bar style late.
+  private var scrollBarWidth: CGFloat {
+    listContentWidth > 0 ? max(0, listColumnWidth - listContentWidth) : 0
+  }
   
   private var truncatedSearchText: String {
     if searchText.count <= 30 {
@@ -67,71 +82,31 @@ struct HistoryView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
+    Group {
+      if historyManager.allTranscriptions.isEmpty {
+        emptyStateView
+      } else {
+        HSplitView {
+          // Split view panes are inset for the window's hidden title bar again, so each has to
+          // ignore it for the columns to reach the top.
+          listColumn
+            .ignoresSafeArea()
+            .frame(minWidth: 300, idealWidth: 340, maxWidth: 500, maxHeight: .infinity)
+            .background(MainPageLayout.pageBackground)
 
-      HSplitView {
-        // Left sidebar
-        VStack(spacing: 12) {
-          // Search input with spacing
-          VStack(spacing: 0) {
-            Spacer()
-              .frame(height: 12)
-            
-            HStack {
-              Image(systemName: "magnifyingglass")
-                .foregroundColor(.secondary)
-              
-              TextField("Search...", text: $searchText)
-                .textFieldStyle(.plain)
-                .onKeyPress(.escape) {
-                  searchText = ""
-                  return .handled
-                }
-                .onChange(of: searchText) {
-                  currentPage = 0
-                  performSearch()
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(NSColor.controlBackgroundColor))
-            .cornerRadius(8)
-            .padding(.horizontal)
-          }
-          
-          if historyManager.allTranscriptions.isEmpty {
-            emptyStateView
-          } else if let error = historyManager.searchError, !searchText.isEmpty {
-            searchErrorView(error: error)
-          } else if !searchText.isEmpty && searchResults.isEmpty && !isSearching {
-            noSearchResultsView
-          } else {
-            historyListWithoutSearch
-          }
+          detailColumn
+            .ignoresSafeArea()
+            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            .background(MainPageLayout.pageBackground)
         }
-        .frame(minWidth: 300, idealWidth: 340, maxWidth: 500)
-
-        // Right detail view
-        VStack {
-          if let selected = selectedTranscription {
-            detailView(for: selected)
-          } else {
-            emptyDetailView
-          }
-        }
-        .frame(minWidth: 360)
-        .background(Color(nsColor: .textBackgroundColor))
       }
     }
     .onAppear {
       // Ensure we present the latest data when the window opens
       historyManager.refresh()
-      if let initialSelection {
-        selectedTranscription =
-          (historyManager.recentTranscriptions + historyManager.allTranscriptions)
-          .first { $0.id == initialSelection }
-      }
+      selectIfNeeded()
     }
+    .onChange(of: historyManager.allTranscriptions.first?.id) { selectIfNeeded() }
     .alert("Delete All Transcriptions", isPresented: $showingDeleteAllAlert) {
       Button("Cancel", role: .cancel) {}
       Button("Delete All", role: .destructive) {
@@ -142,6 +117,55 @@ struct HistoryView: View {
     }
   }
 
+
+  private var listColumn: some View {
+    VStack(spacing: 0) {
+      searchField
+        .padding(.leading, Self.listInset)
+        .padding(.trailing, scrollBarWidth > 0 ? scrollBarWidth : Self.listInset)
+        .padding(.top, MainPageLayout.headerTop)
+        .padding(.bottom, MainPageLayout.headerBottom)
+
+      if let error = historyManager.searchError, !searchText.isEmpty {
+        searchErrorView(error: error)
+      } else if !searchText.isEmpty && searchResults.isEmpty && !isSearching {
+        noSearchResultsView
+      } else {
+        historyListWithoutSearch
+      }
+    }
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listColumnWidth = $0 }
+  }
+
+  private var searchField: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass")
+        .foregroundColor(.secondary)
+
+      TextField("Search", text: $searchText)
+        .textFieldStyle(.plain)
+        .onKeyPress(.escape) {
+          searchText = ""
+          return .handled
+        }
+        .onChange(of: searchText) {
+          currentPage = 0
+          performSearch()
+        }
+    }
+    .padding(.horizontal, HistoryRowView.inset)
+    .frame(height: MainPageLayout.headerHeight)
+    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+  }
+
+  @ViewBuilder
+  private var detailColumn: some View {
+    if let selected = selectedTranscription {
+      detailView(for: selected)
+    } else {
+      Color.clear
+    }
+  }
 
   private var emptyStateView: some View {
     VStack(spacing: 16) {
@@ -207,34 +231,18 @@ struct HistoryView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
-  private var emptyDetailView: some View {
-    VStack(spacing: 16) {
-      Image(systemName: "doc.text")
-        .font(.system(size: 48))
-        .foregroundColor(.secondary)
-
-      Text("Select a transcription to view details")
-        .font(.title2)
-        .foregroundColor(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-
   private var historyListWithoutSearch: some View {
-    // Built once per render; rows read their position from the index instead of
-    // re-deriving the list for every row
+    // Built once per render, for the rows and the paging below them.
     let transcriptions = visibleTranscriptions
     let page = Array(transcriptions.prefix((currentPage + 1) * itemsPerPage))
 
     return ScrollView {
-      LazyVStack(spacing: 0) {
-        ForEach(Array(page.enumerated()), id: \.element.id) { index, transcription in
+      LazyVStack(spacing: 2) {
+        ForEach(page) { transcription in
           HistoryRowView(
             transcription: transcription,
-            isSelected: selectedTranscription?.id == transcription.id,
-            isFirstItem: index == 0
-          )
-          .onTapGesture {
+            isSelected: selectedTranscription?.id == transcription.id
+          ) {
             selectedTranscription = transcription
           }
           .contextMenu {
@@ -257,7 +265,10 @@ struct HistoryView: View {
           noMoreItemsView
         }
       }
-      // .padding(.horizontal, 8)
+      .padding(.leading, Self.listInset)
+      .padding(.trailing, scrollBarWidth > 0 ? 0 : Self.listInset)
+      .padding(.bottom, Self.listInset)
+      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listContentWidth = $0 }
     }
   }
 
@@ -304,42 +315,10 @@ struct HistoryView: View {
 
   private func detailView(for transcription: TranscriptionHistory) -> some View {
     VStack(spacing: 0) {
+      detailHeader(for: transcription)
+
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-          HStack {
-            Text(transcription.formattedTimestamp)
-              .font(.title2)
-              .fontWeight(.semibold)
-            
-            Spacer()
-            
-            HStack(spacing: 8) {
-              Button(action: {
-                copyToClipboard(shownText(for: transcription))
-              }) {
-                HStack(spacing: 4) {
-                  Image(systemName: "doc.on.doc")
-                  Text("Copy")
-                    .padding(.vertical, 4)
-                }
-              }
-              .buttonStyle(.bordered)
-              
-              Button(role: .destructive, action: {
-                deleteTranscription(transcription)
-                selectedTranscription = nil
-              }) {
-                HStack(spacing: 4) {
-                  Image(systemName: "trash")
-                  Text("Delete")
-                    .padding(.vertical, 4)
-                  
-                }
-              }
-              .buttonStyle(.bordered)
-            }
-          }
-
           VStack(alignment: .leading, spacing: 8) {
             metadataGrid(for: transcription)
           }
@@ -378,12 +357,35 @@ struct HistoryView: View {
           Spacer()
             .frame(height: 60)
         }
-        .padding()
+        .padding(.horizontal, Self.detailInset)
+        .padding(.top, 8)
       }
-      
+
       // Fixed audio controls at bottom
       AudioControlsView(transcription: transcription)
     }
+  }
+
+  /// Level with the search field, so both columns start on the same line.
+  private func detailHeader(for transcription: TranscriptionHistory) -> some View {
+    HStack(spacing: 8) {
+      Text(transcription.formattedTimestamp)
+        .font(.title3.weight(.semibold))
+        .lineLimit(1)
+
+      Spacer(minLength: 12)
+
+      RoundIconButton(systemImage: "doc.on.doc", label: "Copy") {
+        copyToClipboard(shownText(for: transcription))
+      }
+      RoundIconButton(systemImage: "trash", label: "Delete") {
+        deleteTranscription(transcription)
+      }
+    }
+    .frame(height: MainPageLayout.headerHeight)
+    .padding(.horizontal, Self.detailInset)
+    .padding(.top, MainPageLayout.headerTop)
+    .padding(.bottom, MainPageLayout.headerBottom)
   }
 
   private func metadataGrid(for transcription: TranscriptionHistory) -> some View {
@@ -494,7 +496,25 @@ struct HistoryView: View {
     return model
   }
 
+  /// Opens on the row picked on Home, or the newest one.
+  private func selectIfNeeded() {
+    guard selectedTranscription == nil else { return }
+    let all = historyManager.allTranscriptions
+    selectedTranscription = all.first { $0.id == initialSelection } ?? all.first
+  }
+
   private func deleteTranscription(_ transcription: TranscriptionHistory) {
+    if selectedTranscription?.id == transcription.id {
+      // Move to the next row down, or the one above when the last row goes.
+      let rows = visibleTranscriptions
+      let index = rows.firstIndex { $0.id == transcription.id }
+      let neighbour = index.flatMap { index in
+        rows.indices.contains(index + 1) ? rows[index + 1] : rows[..<index].last
+      }
+      selectedTranscription =
+        neighbour ?? historyManager.allTranscriptions.first { $0.id != transcription.id }
+    }
+    searchResults.removeAll { $0.id == transcription.id }
     historyManager.deleteTranscription(id: transcription.id)
   }
 
@@ -544,57 +564,43 @@ struct HistoryView: View {
 }
 
 struct HistoryRowView: View {
+  /// From the row's edge to its text. The search field uses it too, so both line up.
+  static let inset: CGFloat = 12
+
   let transcription: TranscriptionHistory
   let isSelected: Bool
-  let isFirstItem: Bool
+  let select: () -> Void
+  @State private var isHovering = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(transcription.displayText)
-        .lineLimit(3)
-        .multilineTextAlignment(.leading)
+    Button(action: select) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(transcription.displayText)
+          .lineLimit(3)
+          .multilineTextAlignment(.leading)
 
-      HStack {
-        Text(transcription.relativeTimestamp)
-          .font(.caption)
-          .foregroundColor(.secondary)
-        Spacer()
-
-        Text("\(transcription.wordCount) words")
-          .font(.caption)
-          .foregroundColor(.secondary)
-      }
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      RoundedRectangle(cornerRadius: 0)
-        .fill(
-          isSelected
-            ? Color.accentColor.opacity(0.15) : Color(NSColor.controlBackgroundColor).opacity(0.3)
-        )
-    )
-    .overlay(
-      VStack(spacing: 0) {
-        // Top border for first item
-        if isFirstItem {
-          Rectangle()
-            .frame(height: 1)
-            .foregroundColor(Color.gray.opacity(0.2))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        HStack {
+          Text(transcription.relativeTimestamp)
+          Spacer()
+          Text("\(transcription.wordCount) words")
         }
-        
-        Spacer()
-        
-        // Bottom border for all items
-        Rectangle()
-          .frame(height: 1)
-          .foregroundColor(Color.gray.opacity(0.2))
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .font(.caption)
+        .foregroundColor(.secondary)
       }
-    )
-    // .padding(.vertical, 2)
+      .padding(.horizontal, Self.inset)
+      .padding(.vertical, 10)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(fillOpacity)))
+      .contentShape(RoundedRectangle(cornerRadius: 8))
+    }
+    .buttonStyle(.plain)
+    .onHover { isHovering = $0 }
+    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+  }
+
+  private var fillOpacity: Double {
+    if isSelected { return 0.09 }
+    return isHovering ? 0.05 : 0
   }
 }
 

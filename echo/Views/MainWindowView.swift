@@ -135,7 +135,8 @@ struct MainWindowView: View {
     switch model.page {
     case .home: HomeView()
     case .profiles: ProfilesView()
-    case .history: HistoryPage()
+    // Two columns with their own headers, so it has no page title.
+    case .history: HistoryView(initialSelection: model.historySelection)
     case .settings: SettingsPage()
     }
   }
@@ -173,19 +174,7 @@ private struct MainSidebarRow: View {
   }
 }
 
-// MARK: - History and Settings pages
-
-/// History: the transcription list and the selected transcription.
-private struct HistoryPage: View {
-  @ObservedObject private var model = MainWindowModel.shared
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      PageHeader("History")
-      HistoryView(initialSelection: model.historySelection)
-    }
-  }
-}
+// MARK: - Settings page
 
 /// Settings: one section at a time, picked from a row of pills.
 private struct SettingsPage: View {
@@ -259,6 +248,10 @@ enum MainPageLayout {
   /// From the page's edges to its cards: the inset grouped forms give their sections, so
   /// headings and cards line up on every page.
   static let inset: CGFloat = 33
+  /// The row along the top of every page: its title, or History's search field and buttons.
+  static let headerHeight: CGFloat = 32
+  static let headerTop: CGFloat = 14
+  static let headerBottom: CGFloat = 10
   /// From the header to the first card, as on a grouped form.
   static let contentTop: CGFloat = 20
   static let cardRadius: CGFloat = 12
@@ -305,10 +298,10 @@ struct PageHeader<Accessory: View>: View {
       Spacer(minLength: 12)
       accessory
     }
-    .frame(height: 32)
+    .frame(height: MainPageLayout.headerHeight)
     .padding(.horizontal, MainPageLayout.inset)
-    .padding(.top, 14)
-    .padding(.bottom, 10)
+    .padding(.top, MainPageLayout.headerTop)
+    .padding(.bottom, MainPageLayout.headerBottom)
   }
 }
 
