@@ -448,10 +448,13 @@ private struct ProfileEditor: View {
           }
         }
 
-        Picker("Mode", selection: $profile.mode) {
+        Picker(selection: $profile.mode) {
           ForEach(ProfileMode.allCases) { mode in
             Text(mode.label).tag(mode)
           }
+        } label: {
+          Text("Mode")
+          Text(profile.mode.explanation)
         }
         .pickerStyle(.segmented)
 
