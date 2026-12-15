@@ -88,7 +88,7 @@ struct OverlayView: View {
           } else if status == .error && errorCategory != nil {
             // Error state with category subtitle
             VStack(spacing: 2) {
-              Text(errorTitle ?? (errorRecoveryHint == nil ? displayText : "Paste failed"))
+              Text(errorTitle ?? (errorRecoveryHint == nil ? displayText : "Couldn’t insert text"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(Constants.Colors.text)
                 .lineLimit(1)

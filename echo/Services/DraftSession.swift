@@ -97,7 +97,7 @@ final class DraftSession: ObservableObject {
     }
     switch DraftSteer.interpret(spoken) {
     case .accept:
-      return await accept() ? .pasted : .failed("The draft could not be pasted")
+      return await accept() ? .pasted : .failed("The draft could not be inserted")
     case .dismiss:
       dismiss()
       return .dismissed
@@ -191,7 +191,7 @@ final class DraftSession: ObservableObject {
       if failure == .accessibilityPermission {
         pasteService.promptForAccessibilityPermission()
       }
-      show(notice: copied ? "Could not paste. Press ⌘V" : "Could not paste the draft")
+      show(notice: copied ? "Could not insert. Press ⌘V" : "Could not insert the draft")
       return false
     }
   }

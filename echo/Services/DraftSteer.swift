@@ -13,9 +13,10 @@ enum DraftSteer {
 
   private static let acceptPhrases: Set<String> = [
     "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "good", "great", "perfect", "fine",
-    "send", "send it", "paste", "paste it", "use it", "use that", "do it", "go", "go ahead",
+    "send", "send it", "insert", "insert it", "paste", "paste it", "use it",
+    "use that", "do it", "go", "go ahead",
     "looks good", "sounds good", "thats good", "thats fine", "thats great", "thats perfect",
-    "that works", "works", "yes please", "yes send it", "yes paste it", "ship it",
+    "that works", "works", "yes please", "yes send it", "yes insert it", "yes paste it", "ship it",
   ]
 
   private static let dismissPhrases: Set<String> = [

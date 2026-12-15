@@ -47,7 +47,7 @@ struct DraftView: View {
 
       HStack(spacing: 18) {
         if !shortcutLabel.isEmpty {
-          hint(key: shortcutLabel, label: "Paste", action: paste)
+          hint(key: shortcutLabel, label: "Insert", action: paste)
         }
         hint(key: "fn", label: "Say a change", action: nil)
         hint(key: "esc", label: "Dismiss", action: dismiss)

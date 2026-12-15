@@ -194,7 +194,7 @@ struct PermissionStatusView: View {
     
     PermissionStatusView(
       title: "Accessibility",
-      description: "Required for automatic text pasting",
+      description: "Required to type into other apps",
       icon: "accessibility",
       iconColor: .green,
       status: .denied,

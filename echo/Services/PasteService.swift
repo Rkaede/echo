@@ -54,13 +54,13 @@ final class PasteService {
 
     var message: String {
       switch self {
-      case .busy: return "Another paste is still in progress."
+      case .busy: return "Echo is still inserting the last text."
       case .accessibilityPermission: return "Allow Echo in System Settings > Privacy & Security > Accessibility."
-      case .targetChanged: return "The active app changed before the text could be pasted."
-      case .modifiersHeld: return "Release the keyboard modifiers before pasting."
+      case .targetChanged: return "The active app changed before the text could be inserted."
+      case .modifiersHeld: return "Release the modifier keys so Echo can insert the text."
       case .clipboardWriteFailed: return "The clipboard could not be updated."
-      case .clipboardChanged: return "The clipboard changed before the text could be pasted."
-      case .eventCreationFailed: return "Echo could not send the paste shortcut."
+      case .clipboardChanged: return "The clipboard changed before the text could be inserted."
+      case .eventCreationFailed: return "Echo could not send the text to the app."
       }
     }
 
@@ -73,7 +73,7 @@ final class PasteService {
       let recovery = copiedToClipboard
         ? "Text is on the clipboard; press Command+V to paste."
         : (historyEnabled ? "Copy the transcription from History." : "Please try again.")
-      return "Transcription succeeded, but automatic paste failed. \(message) \(recovery)"
+      return "Transcription succeeded, but the text could not be inserted. \(message) \(recovery)"
     }
   }
 

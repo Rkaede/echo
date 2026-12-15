@@ -22,7 +22,7 @@ enum ProfileMode: String, Codable, CaseIterable, Identifiable {
     /// Shown under the mode picker. Both fit on one line, so switching mode moves nothing.
     var explanation: String {
         switch self {
-        case .dictate: return "Pastes what you say"
+        case .dictate: return "Types what you say"
         case .compose: return "Say “tell her Thursday works” and Echo writes the message"
         }
     }

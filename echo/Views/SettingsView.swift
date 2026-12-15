@@ -153,10 +153,10 @@ struct GeneralSettingsView: View {
       }
 
       Section("Clipboard") {
-        Toggle("Restore clipboard after pasting", isOn: $settings.restoreClipboard)
+        Toggle("Restore clipboard after inserting text", isOn: $settings.restoreClipboard)
 
         Text(
-          "When enabled, the clipboard will be restored to its previous content after transcribed text is pasted."
+          "Echo uses the clipboard to insert your text. This puts back what you had copied."
         )
         .font(.caption)
         .foregroundColor(.secondary)
@@ -392,7 +392,7 @@ struct ShortcutsSettingsView: View {
         }
 
         Text(
-          "While notes mode is on, each recording is added to a note with a screenshot instead of being pasted. Drag to draw on the screen at any time while recording, without holding Shift. The drawing is included in that recording's screenshot, which is cropped to the area you marked. Stop recording to click normally in other apps."
+          "While notes mode is on, each recording is added to a note with a screenshot instead of being typed into your app. Drag to draw on the screen at any time while recording, without holding Shift. The drawing is included in that recording's screenshot, which is cropped to the area you marked. Stop recording to click normally in other apps."
         )
         .font(.caption)
         .foregroundColor(.secondary)
@@ -579,7 +579,7 @@ struct PermissionsSettingsView: View {
 
           PermissionStatusView(
             title: "Accessibility",
-            description: "Required for automatic text pasting",
+            description: "Required to type into other apps",
             icon: "accessibility",
             iconColor: .green,
             status: permissionManager.accessibilityStatus,

@@ -42,7 +42,7 @@ struct StatisticsView: View {
             whenEmpty: "No dictations were transcribed in this range.",
             speeds: summary.transcriptionSpeed, name: StatisticsModelName.transcription)
           troubleSection(
-            "Transcription trouble", detail: "A failure pastes nothing.",
+            "Transcription trouble", detail: "A failure inserts no text.",
             troubles: summary.transcriptionTrouble, name: StatisticsModelName.transcription,
             fallsBack: true)
           speedSection(
@@ -52,7 +52,7 @@ struct StatisticsView: View {
           // With no clean-up in the range, the speed section already says so.
           if !summary.cleanupSpeed.isEmpty || !summary.cleanupTrouble.isEmpty {
             troubleSection(
-              "Clean-up trouble", detail: "A failure pastes the raw transcript.",
+              "Clean-up trouble", detail: "A failure inserts the raw transcript.",
               troubles: summary.cleanupTrouble, name: StatisticsModelName.cleanup,
               fallsBack: false)
           }
@@ -75,7 +75,7 @@ struct StatisticsView: View {
 
   // MARK: - Totals
 
-  /// One card per figure. A figure with nothing to go on, such as stop to paste before Echo
+  /// One card per figure. A figure with nothing to go on, such as stop to text before Echo
   /// measured it, is left out rather than shown as a dash.
   private func tiles(_ summary: StatisticsSummary) -> some View {
     let change: String = {
@@ -94,7 +94,7 @@ struct StatisticsView: View {
         "Words", StatisticsFormat.compact(summary.words),
         "\(summary.wordsPerDictation) per dictation")
       if let stopToPaste = summary.responsiveness.stopToPaste?.median {
-        tile("Stop to paste", StatisticsFormat.seconds(stopToPaste), "typical")
+        tile("Stop to text", StatisticsFormat.seconds(stopToPaste), "typical")
       }
       if let failureRate = summary.failureRate {
         tile(
@@ -278,16 +278,16 @@ struct StatisticsView: View {
     let groups: [(title: String, rows: [StatisticsSummary.LatencyFigure], name: (String) -> String)] = [
       ("Shortcut to mic ready", figures.micReady, { $0 }),
       ("Shortcut to first audio", figures.firstAudio.map { [$0] } ?? [], { $0 }),
-      ("Stop to paste", figures.stopToPaste.map { [$0] } ?? [], { $0 }),
-      ("Stop to paste by recording length", figures.stopToPasteByLength, { $0 }),
-      ("Stop to paste by transcription model", figures.stopToPasteByModel, {
+      ("Stop to text", figures.stopToPaste.map { [$0] } ?? [], { $0 }),
+      ("Stop to text by recording length", figures.stopToPasteByLength, { $0 }),
+      ("Stop to text by transcription model", figures.stopToPasteByModel, {
         StatisticsModelName.transcription($0).label
       }),
-      ("Stop to paste by clean-up", figures.stopToPasteByCleanup, {
+      ("Stop to text by clean-up", figures.stopToPasteByCleanup, {
         StatisticsModelName.cleanup($0).label
       }),
-      ("Stop to paste by connection", figures.stopToPasteByConnection, { $0 }),
-      ("Stop to paste by transcription path", figures.stopToPasteByPath, {
+      ("Stop to text by connection", figures.stopToPasteByConnection, { $0 }),
+      ("Stop to text by transcription path", figures.stopToPasteByPath, {
         switch TranscriptionPath(rawValue: $0) {
         case .batch: return "Upload after stop"
         case .live: return "Live"
@@ -326,7 +326,7 @@ struct StatisticsView: View {
         }
         Divider()
         footnote(
-          "Measured from the shortcut, so it includes starting and stopping the mic, picking the profile, clean-up (failed attempts too) and the paste. Stop to paste counts only successful dictation pastes; notes, agents, retries and cancelled dictations are left out. Dictations from before this version are not included."
+          "Measured from the shortcut, so it includes starting and stopping the mic, picking the profile, clean-up (failed attempts too) and inserting the text. Stop to text counts only dictations whose text was inserted; notes, agents, retries and cancelled dictations are left out. Dictations from before this version are not included."
             + (counts.isEmpty ? "" : " Of the measured dictations: " + counts.joined(separator: ", ") + "."))
       }
     }

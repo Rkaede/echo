@@ -291,7 +291,7 @@ struct AgentTools {
       let url = URL(string: argument("url"))
       return url?.scheme == "mailto" ? "Started an email" : "Opened \(url?.host ?? "a page")"
     case "copy_to_clipboard": return "Copied to the clipboard"
-    case "paste_text": return "Pasted text"
+    case "paste_text": return "Inserted text"
     case "run_shortcut": return "Ran the Shortcut “\(argument("name"))”"
     case "hand_off_to_coding_agent": return "Handed off to the coding agent"
     default: return call.name

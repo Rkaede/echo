@@ -4,7 +4,7 @@ import XCTest
 
 final class DraftSteerXCTests: XCTestCase {
   func testABareYesPastesTheDraft() {
-    for spoken in ["Yes.", "Sounds good!", "That's fine", "OK", "  send it "] {
+    for spoken in ["Yes.", "Sounds good!", "That's fine", "OK", "  send it ", "Insert it"] {
       XCTAssertEqual(DraftSteer.interpret(spoken), .accept, spoken)
     }
   }

@@ -944,7 +944,7 @@ class TranscriptionService: ObservableObject {
           // pasting nothing.
           appState.setError(
             "Echo could not write that: \(error.localizedDescription)",
-            recoveryHint: "Nothing was pasted", title: "Writing failed")
+            recoveryHint: "Nothing was inserted", title: "Writing failed")
           return .failure(.assistantFailed(error.localizedDescription))
         }
 

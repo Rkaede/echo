@@ -475,10 +475,10 @@ struct HistoryView: View {
     var parts: [String] = []
     if versions.contains(.edited) { parts.append("Edited is the text after your changes.") }
     if transcription.kind == .dictation {
-      if versions.contains(.pasted) { parts.append("Cleaned is the text Echo pasted.") }
+      if versions.contains(.pasted) { parts.append("Cleaned is the text Echo inserted.") }
       parts.append("Raw is the transcript before clean-up.")
     } else {
-      parts.append("Written is the text Echo pasted.")
+      parts.append("Written is the text Echo inserted.")
       if versions.contains(.spoken) { parts.append("Said is what you told it.") }
     }
     return parts.joined(separator: " ")

@@ -406,7 +406,7 @@
 				INFOPLIST_FILE = echo/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_LSUIElement = YES;
-				INFOPLIST_KEY_NSAppleEventsUsageDescription = "This app needs accessibility permissions to automatically paste transcribed text into other applications.";
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "This app needs accessibility permissions to type transcribed text into other applications.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app needs access to your microphone to record audio for speech-to-text transcription.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -448,7 +448,7 @@
 				INFOPLIST_FILE = echo/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_LSUIElement = YES;
-				INFOPLIST_KEY_NSAppleEventsUsageDescription = "This app needs accessibility permissions to automatically paste transcribed text into other applications.";
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "This app needs accessibility permissions to type transcribed text into other applications.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app needs access to your microphone to record audio for speech-to-text transcription.";
 				LD_RUNPATH_SEARCH_PATHS = (

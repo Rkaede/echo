@@ -228,7 +228,7 @@ struct ProfileTuningRows: View {
   var body: some View {
     Toggle("Learn from my corrections", isOn: $profile.autoTuneEnabled)
       .help(
-        "About once a day, Echo rewrites this prompt from the edits you make after pasting. It keeps the new prompt only if it makes fewer errors on dictations it was not written from."
+        "About once a day, Echo rewrites this prompt from the edits you make to dictated text. It keeps the new prompt only if it makes fewer errors on dictations it was not written from."
       )
       .task(id: tuner.revision) {
         runs = await tuner.runs(profileID: profile.id)

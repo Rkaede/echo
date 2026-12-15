@@ -294,8 +294,8 @@ private struct AccessibilityStep: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Heading("Let Echo paste for you")
-      BodyText("Lets Echo use the fn key and paste the transcription into any app.")
+      Heading("Let Echo type for you")
+      BodyText("Lets Echo use the fn key and type what you say into any app.")
 
       if permissions.accessibilityStatus == .granted {
         CheckStatus("Allowed").frame(height: 44).padding(.top, 36)
@@ -355,7 +355,7 @@ private struct TryItStep: View {
         .onTapGesture { fieldFocused = true }
         .padding(.top, 14)
 
-      CheckStatus("Pasted")
+      CheckStatus("It works")
         .opacity(testText.isEmpty ? 0 : 1)
         .frame(height: 18)
         .padding(.top, 10)

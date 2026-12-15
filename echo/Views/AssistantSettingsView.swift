@@ -38,7 +38,7 @@ struct AssistantSettingsView: View {
       Toggle("Learn from my edits", isOn: $settings.learnFromEdits)
 
       SettingsCaption(
-        "After pasting, Echo watches that text for a few minutes and keeps your corrected version in History. A profile can use these to improve its clean-up prompt. Password fields are never read."
+        "After inserting text, Echo watches it for a few minutes and keeps your corrected version in History. A profile can use these to improve its clean-up prompt. Password fields are never read."
       )
 
       if !settings.enableHistory {
@@ -117,7 +117,7 @@ struct AssistantSettingsView: View {
       Toggle("Draft replies", isOn: draftsEnabledBinding)
 
       SettingsCaption(
-        "Press the shortcut in a conversation and Echo drafts your reply from what is on screen. Press it again to paste, say what to change, or press Esc to dismiss. Nothing is ever sent for you."
+        "Press the shortcut in a conversation and Echo drafts your reply from what is on screen. Press it again to insert it, say what to change, or press Esc to dismiss. Nothing is ever sent for you."
       )
 
       LabeledContent("Shortcut") {
@@ -193,7 +193,7 @@ struct AssistantSettingsView: View {
         ))
 
       SettingsCaption(
-        "Start a dictation with the keyword and the rest is run as a task instead of being pasted: “\(keywordExample), find the cheapest direct flight to Lisbon next Friday”. The agent sees the window you were in and notifies you when it is done. Its tasks are listed under Agents in the menu bar."
+        "Start a dictation with the keyword and the rest is run as a task instead of being typed: “\(keywordExample), find the cheapest direct flight to Lisbon next Friday”. The agent sees the window you were in and notifies you when it is done. Its tasks are listed under Agents in the menu bar."
       )
 
       Group {
