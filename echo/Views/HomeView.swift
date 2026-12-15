@@ -23,23 +23,21 @@ struct HomeView: View {
         .fixedSize()
       }
 
-      ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-          if let summary {
-            if model.showsStatisticsDetails {
-              StatisticsView(summary: summary, range: range, part: .details)
-            } else {
-              StatisticsView(summary: summary, range: range, part: .overview)
-              if !recent.isEmpty { recentCard }
-              if !summary.isEmpty { detailsCard }
-            }
-          } else {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+      if let summary {
+        if model.showsStatisticsDetails {
+          ScrollView {
+            content { StatisticsView(summary: summary, range: range, part: .details) }
+          }
+        } else {
+          // The chart gives up some height before the page needs to scroll, so a window of the
+          // usual size shows no scroll bar.
+          ViewThatFits(in: .vertical) {
+            overview(summary)
+            ScrollView { overview(summary) }
           }
         }
-        .padding(.horizontal, MainPageLayout.inset)
-        .padding(.top, MainPageLayout.contentTop)
-        .padding(.bottom, 24)
+      } else {
+        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
       }
     }
     // A new dictation changes the count, which reloads the figures.
@@ -48,6 +46,21 @@ struct HomeView: View {
       let rows = await historyManager.dictationStats(since: range.fetchStart(now: now))
       summary = StatisticsSummary.make(rows: rows, range: range, now: now)
     }
+  }
+
+  private func overview(_ summary: StatisticsSummary) -> some View {
+    content {
+      StatisticsView(summary: summary, range: range, part: .overview)
+      if !recent.isEmpty { recentCard }
+      if !summary.isEmpty { detailsCard }
+    }
+  }
+
+  private func content<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 18, content: content)
+      .padding(.horizontal, MainPageLayout.inset)
+      .padding(.top, MainPageLayout.contentTop)
+      .padding(.bottom, 24)
   }
 
   private var recent: [TranscriptionHistory] {

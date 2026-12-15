@@ -142,7 +142,8 @@ struct StatisticsView: View {
         }
       }
       .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) }
-      .frame(height: 150)
+      // Shrinks so Home can fit its window without scrolling.
+      .frame(minHeight: 110, idealHeight: 110, maxHeight: 150)
       if let busiest, busiest.count > 0 {
         let day = busiest.start.formatted(.dateTime.day().month(.abbreviated))
         Text(
