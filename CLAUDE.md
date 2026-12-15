@@ -266,6 +266,7 @@ The codebase follows MVVM pattern with clear separation:
    - `DraftSession.swift` / `DraftSteer.swift` - The draft shortcut's state, and reading a spoken steer as accept, dismiss or revise
    - `AgentTrigger.swift` - Matches the spoken keyword that turns a dictation into an agent task
    - `AgentService.swift` / `AgentTools.swift` - The agent loop, its tools and `AgentURLPolicy` (public web addresses only)
+   - `ShortcutAdvisor.swift` - Suggests free shortcuts for a profile and finds conflicts with Echo's own and macOS's (`CopySymbolicHotKeys`); other apps' shortcuts cannot be read
    - `AssistantRepository.swift` - SQLite storage for tuning runs and agent tasks
    - `AssistantNotifier.swift` - Notifications for finished agent tasks and tuned prompts
 
@@ -435,6 +436,8 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
     milliseconds) and `live_transcription` (`route:model[:edit]`, empty for off) to `profiles`.
     Text ElevenLabs tidied is saved with `post_processing_model = 'elevenlabs/transcript-edit'`,
     which clean-up statistics, prompt tuning and `CleanupReviewPrompt` leave out
+  - Schema v12 adds `writing_model` to `profiles`: the model a "Write for me" profile writes with
+    (`AssistantModelOption.value`), empty to follow Settings › Assistant
   - Full-text search capabilities
   - Audio file references for playback
 - **Temporary files**: Audio recordings managed by `TempFileManager`

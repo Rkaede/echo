@@ -52,6 +52,9 @@ struct Profile: Identifiable, Codable, Equatable {
     /// is streamed for transcription while the user speaks, and the recording is uploaded as
     /// usual if the stream fails.
     var liveTranscription: String = ""
+    /// Added in schema v12. Compose mode: the model that writes (`AssistantModelOption.value`),
+    /// or empty to follow the one in Settings › Assistant.
+    var writingModel: String = ""
 
     var liveTranscriptionConfig: LiveTranscriptionConfig? {
         LiveTranscriptionConfig(storageValue: liveTranscription)
@@ -107,7 +110,7 @@ enum ShortcutUtils {
         if reserved.contains(normalized) { throw ProfileValidationError.reservedShortcut }
         guard let parsed = parse(normalized) else { throw ProfileValidationError.invalidShortcut }
         if others.compactMap({ $0.flatMap(parse) }).contains(where: {
-            $0.keyCode == parsed.keyCode && $0.modifiers == parsed.modifiers
+            $0.hasSameKeys(as: parsed)
         }) {
             throw ProfileValidationError.duplicateShortcut
         }
@@ -136,6 +139,10 @@ enum ShortcutUtils {
         let keyCode: Int64
         let modifiers: CGEventFlags
         let key: String
+
+        func hasSameKeys(as other: ParsedShortcut) -> Bool {
+            keyCode == other.keyCode && modifiers == other.modifiers
+        }
     }
 
     static func parse(_ shortcut: String) -> ParsedShortcut? {

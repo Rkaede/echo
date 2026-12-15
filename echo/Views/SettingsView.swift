@@ -327,14 +327,20 @@ struct ShortcutsSettingsView: View {
   @ObservedObject private var settings = SettingsManager.shared
   @ObservedObject private var profilesService = ProfilesService.shared
   @State private var errorMessage: String?
+  @State private var systemShortcuts: [ShortcutUtils.ParsedShortcut] = []
 
   var body: some View {
     Form {
       Section("Profiles") {
         ForEach(profilesService.profiles) { profile in
           LabeledContent {
-            ShortcutRecorderView(shortcut: shortcutBinding(for: profile))
-              .frame(width: 220)
+            ShortcutRecorderView(
+              shortcut: shortcutBinding(for: profile),
+              suggestions: ShortcutAdvisor.suggestions(
+                for: profile.title, uses: ShortcutUse.current(excludingProfile: profile.id),
+                system: systemShortcuts)
+            )
+            .frame(width: 220)
           } label: {
             VStack(alignment: .leading, spacing: 2) {
               HStack(spacing: 6) {
@@ -416,6 +422,7 @@ struct ShortcutsSettingsView: View {
     }
     .formStyle(.grouped)
     .settingsPanePadding()
+    .onAppear { systemShortcuts = ShortcutAdvisor.systemShortcuts() }
     .task {
       await profilesService.load()
     }

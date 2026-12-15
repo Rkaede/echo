@@ -84,28 +84,16 @@ struct ProfileTranscriptionRows: View {
   }
 }
 
-/// Profile editor, compose mode: the writing model, which every compose profile shares, and
-/// what the writer should keep to for this profile.
+/// Profile editor, compose mode: the writing model, and what the writer should keep to for this
+/// profile.
 struct ProfileWritingRows: View {
   @Binding var profile: Profile
   @ObservedObject var settings: SettingsManager
 
-  private var model: AssistantModelOption? { Self.model(settings) }
-
-  static func model(_ settings: SettingsManager) -> AssistantModelOption? {
-    AssistantModelOption.resolve(settings.writingModel, keys: settings.providersWithKeys)
-  }
-
   var body: some View {
-    LabeledContent("Writing model") {
-      Text(model.map { "\($0.label) · \($0.provider.displayName)" } ?? "None")
-    }
-    .help("Chosen in Settings › Assistant, for every profile that writes for you")
-
-    if model == nil {
-      SettingsWarning(
-        "Add an OpenRouter or Groq API key in Providers settings to write with this profile.")
-    }
+    AssistantModelPicker(
+      title: "Writing model", selection: $profile.writingModel, settings: settings,
+      inherited: settings.writingModel)
 
     VStack(alignment: .leading, spacing: 8) {
       ProfileTextEditor(
@@ -117,6 +105,46 @@ struct ProfileWritingRows: View {
       SettingsCaption(
         "Say what you want written, like “tell her Thursday works but push it to three”, and Echo writes it from the window you are in."
       )
+    }
+  }
+}
+
+/// A menu of assistant models, with a warning under it when no saved key reaches the chosen one.
+/// Each model is labelled with the provider it will be called through: Claude uses an Anthropic
+/// key when there is one, otherwise OpenRouter.
+struct AssistantModelPicker: View {
+  let title: String
+  @Binding var selection: String
+  @ObservedObject var settings: SettingsManager
+  /// The model an empty selection stands for. With one, the menu starts with "Default".
+  var inherited: String?
+
+  var body: some View {
+    let keys = settings.providersWithKeys
+    Picker(title, selection: $selection) {
+      if let inherited {
+        let model = AssistantModelOption.resolve(inherited, keys: keys)
+        Text(model.map { "Default (\($0.label))" } ?? "Default").tag("")
+        Divider()
+      }
+      ForEach(AssistantModelOption.allOptions) { option in
+        let provider = (AssistantModelOption.route(option.value, keys: keys) ?? option).provider
+        Text("\(option.label) · \(provider.displayName)").tag(option.value)
+      }
+    }
+    .pickerStyle(.menu)
+
+    if selection.isEmpty {
+      if keys.isEmpty {
+        SettingsWarning(AssistantError.noAPIKey.localizedDescription)
+      }
+    } else if AssistantModelOption.route(selection, keys: keys) == nil {
+      let providers = AssistantModelOption.providers(for: selection).map(\.displayName)
+      if !providers.isEmpty {
+        SettingsWarning(
+          "Add your \(providers.formatted(.list(type: .or))) API key in Providers settings to use this model."
+        )
+      }
     }
   }
 }

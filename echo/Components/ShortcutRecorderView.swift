@@ -6,6 +6,8 @@ import SwiftUI
 
 struct ShortcutRecorderView: View {
   @Binding var shortcut: String?
+  /// Free shortcuts to offer while none is set. Without any, the button starts recording.
+  var suggestions: [String] = []
   @State private var isRecording = false
 
   private var hasShortcut: Bool {
@@ -14,31 +16,38 @@ struct ShortcutRecorderView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      ZStack(alignment: .trailing) {
+    Group {
+      if hasShortcut || isRecording {
         shortcutDisplay
-          .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-          .onTapGesture {
-            guard !isRecording, !hasShortcut else { return }
-            beginRecording()
-          }
-
-        if hasShortcut, !isRecording {
-          Button(action: clearShortcut) {
-            Image(systemName: "xmark")
-              .font(.system(size: 10, weight: .bold))
-              .foregroundColor(.primary)
-              .frame(width: 20, height: 20)
-              .background(
-                Circle()
-                  .fill(Color.secondary.opacity(0.2))
-              )
-          }
+      } else if suggestions.isEmpty {
+        Button(action: beginRecording) { shortcutDisplay }
           .buttonStyle(.plain)
-          .padding(.trailing, 4)
-        }
+      } else {
+        suggestionsMenu
       }
-
+    }
+    .overlay(alignment: .trailing) {
+      if hasShortcut, !isRecording {
+        Button(action: clearShortcut) {
+          Image(systemName: "xmark")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundColor(.primary)
+            .frame(width: 20, height: 20)
+            .background(
+              Circle()
+                .fill(Color.secondary.opacity(0.2))
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Clear shortcut")
+        .padding(.trailing, 4)
+      }
+    }
+    // A grouped form makes the text of a row's value selectable, which gave this button the text
+    // cursor.
+    .textSelection(.disabled)
+    // Behind the button, so starting to record does not move anything.
+    .background {
       #if os(macOS)
         if isRecording {
           ShortcutCaptureRepresentable(
@@ -58,6 +67,22 @@ struct ShortcutRecorderView: View {
     }
   }
 
+  private var suggestionsMenu: some View {
+    Menu {
+      Section("Free to use") {
+        ForEach(suggestions, id: \.self) { suggestion in
+          Button(Self.displayText(for: suggestion)) { shortcut = suggestion }
+        }
+      }
+      Button("Record Your Own…", action: beginRecording)
+    } label: {
+      shortcutDisplay
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+  }
+
   private var shortcutDisplay: some View {
     let displayText: String = {
       if isRecording {
@@ -66,7 +91,7 @@ struct ShortcutRecorderView: View {
       if let shortcut, !shortcut.isEmpty {
         return ShortcutRecorderView.displayText(for: shortcut)
       }
-      return "Record Shortcut"
+      return suggestions.isEmpty ? "Record Shortcut" : "Set Shortcut"
     }()
 
     let backgroundColor: Color = {
@@ -100,6 +125,7 @@ struct ShortcutRecorderView: View {
         .padding(.horizontal, 12)
       Spacer(minLength: 4)
     }
+    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     .background(
       RoundedRectangle(cornerRadius: 8, style: .continuous)
         .fill(backgroundColor)

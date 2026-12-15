@@ -925,7 +925,8 @@ class TranscriptionService: ObservableObject {
         do {
           let written = try await composeService.write(
             instruction: transcribedText, context: screenContext,
-            extraInstructions: profile?.composeInstructions ?? "")
+            extraInstructions: profile?.composeInstructions ?? "",
+            model: profile?.writingModel ?? "")
           guard shouldContinue(stage: "writing") else { return .success(()) }
           finalText = written.text
           appState.transcriptionText = written.text

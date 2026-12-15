@@ -59,7 +59,7 @@ struct AssistantSettingsView: View {
 
   private var writingSection: some View {
     Section("Writing") {
-      modelPicker("Model", selection: $settings.writingModel)
+      AssistantModelPicker(title: "Model", selection: $settings.writingModel, settings: settings)
 
       Toggle("Write in my style", isOn: $settings.useWritingStyle)
 
@@ -206,7 +206,7 @@ struct AssistantSettingsView: View {
           )
         }
 
-        modelPicker("Model", selection: $settings.agentModel)
+        AssistantModelPicker(title: "Model", selection: $settings.agentModel, settings: settings)
 
         Toggle("Search the web", isOn: $settings.agentWebSearch)
         Toggle("Search my dictations", isOn: $settings.agentHistoryAccess)
@@ -316,30 +316,6 @@ struct AssistantSettingsView: View {
 
       SettingsCaption(
         "Echo reads the window you are in through Accessibility, and only when a feature above needs it. Some apps expose no text that way. With Screen Recording allowed, Echo reads those from a capture of the window, on this Mac, and keeps no image. Password managers and password fields are skipped."
-      )
-    }
-  }
-
-  // MARK: - Shared pieces
-
-  /// A model menu, with a warning under it when no saved key reaches the chosen model. Each
-  /// model is labelled with the provider it will be called through: Claude uses an Anthropic
-  /// key when there is one, otherwise OpenRouter.
-  @ViewBuilder
-  private func modelPicker(_ title: String, selection: Binding<String>) -> some View {
-    let keys = settings.providersWithKeys
-    Picker(title, selection: selection) {
-      ForEach(AssistantModelOption.allOptions) { option in
-        let provider = (AssistantModelOption.route(option.value, keys: keys) ?? option).provider
-        Text("\(option.label) · \(provider.displayName)").tag(option.value)
-      }
-    }
-    .pickerStyle(.menu)
-
-    let providers = AssistantModelOption.providers(for: selection.wrappedValue)
-    if !providers.isEmpty, AssistantModelOption.route(selection.wrappedValue, keys: keys) == nil {
-      SettingsWarning(
-        "Add your \(providers.map(\.displayName).formatted(.list(type: .or))) API key in Providers settings to use this model."
       )
     }
   }

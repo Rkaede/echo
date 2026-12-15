@@ -354,7 +354,7 @@ private struct ProfileTag: View {
 
 // MARK: - Editor
 
-/// One profile being edited: a title bar with its icon, name and Save, then its settings.
+/// One profile being edited: a title bar with Back and Save, then its settings.
 struct ProfileDetailView: View {
   @Binding var profile: Profile
   @Binding var showsAdvanced: Bool
@@ -389,60 +389,20 @@ struct ProfileDetailView: View {
     }
   }
 
-  /// Laid out like `PageHeader`, so the page does not move between the list and the editor.
   private var titleBar: some View {
-    ZStack {
-      HStack {
-        RoundIconButton(systemImage: "chevron.left", label: "Back to Profiles", action: onBack)
-        Spacer()
-        Button(action: onSave) {
-          Text("Save").frame(minWidth: 44)
-        }
-        .buttonStyle(SettingsButton())
-        .settingsButtonStyle(.primary)
-        .keyboardShortcut(.defaultAction)
+    PageHeader(isNewDraft ? "New profile" : "Edit profile", onBack: onBack) {
+      Button(action: onSave) {
+        Text("Save").frame(minWidth: 44)
       }
-
-      HStack(spacing: 8) {
-        IconPickerView(iconName: $profile.iconName, colorToken: nil, compact: true)
-        ProfileNameField(title: $profile.title)
-      }
-      // Clear of the back and Save buttons.
-      .padding(.horizontal, 96)
+      .buttonStyle(SettingsButton())
+      .settingsButtonStyle(.primary)
+      .keyboardShortcut(.defaultAction)
     }
-    .frame(height: 32)
-    .padding(.horizontal, MainPageLayout.inset)
-    .padding(.top, 14)
-    .padding(.bottom, 10)
   }
 }
 
-/// The profile's name as the editor's title: a borderless field as wide as the name, so the
-/// icon and name stay centred together.
-private struct ProfileNameField: View {
-  @Binding var title: String
-  @State private var textWidth: CGFloat = 60
-  private let font = Font.title3.weight(.semibold)
-
-  var body: some View {
-    TextField("Name", text: $title)
-      .textFieldStyle(.plain)
-      .font(font)
-      .frame(width: min(textWidth, 280))
-      .background {
-        // Measures the name as drawn; the room after it keeps the caret clear of the edge.
-        Text(title.isEmpty ? "Name" : title)
-          .font(font)
-          .fixedSize()
-          .hidden()
-          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 + 8 }
-      }
-      .accessibilityLabel("Profile name")
-  }
-}
-
-/// A profile's settings, as cards: what starts it, how it transcribes, then what it does with
-/// the text. The rest waits under Advanced settings, closed until asked for.
+/// A profile's settings, as cards: its name and what starts it, how it transcribes, then what it
+/// does with the text. The rest waits under Advanced settings, closed until asked for.
 private struct ProfileEditor: View {
   @Binding var profile: Profile
   @Binding var showsAdvanced: Bool
@@ -476,6 +436,18 @@ private struct ProfileEditor: View {
   var body: some View {
     Form {
       Section {
+        LabeledContent("Name") {
+          HStack(spacing: 8) {
+            IconPickerView(iconName: $profile.iconName, colorToken: nil, compact: true)
+            TextField("Name", text: $profile.title)
+              .labelsHidden()
+              .textFieldStyle(.roundedBorder)
+              // A form aligns its fields' text to the right.
+              .multilineTextAlignment(.leading)
+              .frame(width: 200)
+          }
+        }
+
         Picker("Mode", selection: $profile.mode) {
           ForEach(ProfileMode.allCases) { mode in
             Text(mode.label).tag(mode)
@@ -483,13 +455,7 @@ private struct ProfileEditor: View {
         }
         .pickerStyle(.segmented)
 
-        LabeledContent {
-          ShortcutRecorderView(shortcut: $profile.shortcut)
-            .frame(width: 160)
-        } label: {
-          Text("Keyboard shortcut")
-          Text("Start a recording with this profile")
-        }
+        ProfileShortcutRow(profile: $profile)
       }
 
       Section {
@@ -655,6 +621,57 @@ private struct ProfileEditor: View {
       return "\(label) (\(badge))"
     }
     return label
+  }
+}
+
+/// The profile's shortcut. Suggests free ones while it has none, and says what is wrong with one
+/// as soon as it is recorded.
+private struct ProfileShortcutRow: View {
+  @Binding var profile: Profile
+  @State private var systemShortcuts: [ShortcutUtils.ParsedShortcut] = []
+  /// The last shortcut recorded, when it was turned down.
+  @State private var rejected: String?
+
+  private var uses: [ShortcutUse] { ShortcutUse.current(excludingProfile: profile.id) }
+
+  private var checked: (shortcut: String, problem: ShortcutProblem)? {
+    guard let shortcut = rejected ?? profile.shortcut, !shortcut.isEmpty,
+      let problem = ShortcutAdvisor.problem(with: shortcut, uses: uses, system: systemShortcuts)
+    else { return nil }
+    return (shortcut, problem)
+  }
+
+  private var shortcut: Binding<String?> {
+    Binding(
+      get: { profile.shortcut },
+      set: { recorded in
+        let problem = recorded.flatMap {
+          ShortcutAdvisor.problem(with: $0, uses: uses, system: systemShortcuts)
+        }
+        let isBlocked = problem?.isBlocking == true
+        rejected = isBlocked ? recorded : nil
+        profile.shortcut = isBlocked ? nil : recorded
+      })
+  }
+
+  var body: some View {
+    LabeledContent {
+      ShortcutRecorderView(
+        shortcut: shortcut,
+        suggestions: ShortcutAdvisor.suggestions(
+          for: profile.title, uses: uses, system: systemShortcuts)
+      )
+      .frame(width: 160)
+    } label: {
+      Text("Keyboard shortcut")
+      if let checked {
+        Text(checked.problem.message(for: checked.shortcut))
+          .foregroundStyle(checked.problem.isBlocking ? .red : .orange)
+      } else {
+        Text("Start a recording with this profile")
+      }
+    }
+    .onAppear { systemShortcuts = ShortcutAdvisor.systemShortcuts() }
   }
 }
 

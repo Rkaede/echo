@@ -575,6 +575,20 @@ actor DatabaseService {
             setUserVersion(version)
             print("DatabaseService: Migrated to schema v11 (latency)")
         }
+
+        if version < 12 {
+            // v12: A "Write for me" profile can pick its own writing model. Empty follows the
+            // model in Settings, as every profile did before.
+            if !columnNames(of: "profiles").contains("writing_model") {
+                _ = sqlite3_exec(
+                    db, "ALTER TABLE profiles ADD COLUMN writing_model TEXT NOT NULL DEFAULT '';",
+                    nil, nil, nil)
+            }
+
+            version = 12
+            setUserVersion(version)
+            print("DatabaseService: Migrated to schema v12 (writing model)")
+        }
     }
 
     private func columnNames(of table: String) -> Set<String> {

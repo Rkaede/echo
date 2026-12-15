@@ -97,7 +97,7 @@ enum ComposePrompt {
   }
 }
 
-/// Writes text for the user with the writing model chosen in Settings.
+/// Writes text for the user with the writing model chosen in Settings, or by the profile.
 @MainActor
 final class ComposeService {
   static let shared = ComposeService()
@@ -112,15 +112,15 @@ final class ComposeService {
   private let style = WritingStyleService.shared
   private let client = APIClient.shared
 
-  /// Writes what a spoken instruction asks for.
+  /// Writes what a spoken instruction asks for. An empty `model` is the one in Settings.
   func write(
-    instruction: String, context: ScreenContext?, extraInstructions: String
+    instruction: String, context: ScreenContext?, extraInstructions: String, model: String
   ) async throws -> Written {
     let written = try await request(
       messages: [
         ["role": "user", "content": ComposePrompt.instructionMessage(instruction, context: context)]
       ],
-      appName: context?.appName, extraInstructions: extraInstructions)
+      appName: context?.appName, extraInstructions: extraInstructions, model: model)
     guard let written else { throw AssistantError.emptyReply }
     return written
   }
@@ -147,9 +147,10 @@ final class ComposeService {
   }
 
   private func request(
-    messages: [[String: String]], appName: String?, extraInstructions: String
+    messages: [[String: String]], appName: String?, extraInstructions: String, model: String = ""
   ) async throws -> Written? {
-    guard let (model, apiKey) = settings.assistantModel(settings.writingModel) else {
+    guard let (model, apiKey) = settings.assistantModel(model.isEmpty ? settings.writingModel : model)
+    else {
       throw AssistantError.noAPIKey
     }
     // Built for the next use if it is missing or old; this request does not wait for it.

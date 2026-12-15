@@ -112,6 +112,7 @@ class ProfilesService: ObservableObject {
         profile.autoTuneEnabled = template.autoTuneEnabled
         profile.composeInstructions = template.composeInstructions
         profile.liveTranscription = template.liveTranscription
+        profile.writingModel = template.writingModel
         try validate(profile: profile, ignoreId: nil)
         _ = try await repo.create(profile)
         await load()
