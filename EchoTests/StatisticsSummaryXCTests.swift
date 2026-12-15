@@ -162,6 +162,22 @@ final class StatisticsSummaryXCTests: XCTestCase {
     XCTAssertFalse(summary([stat(failed: true)]).isEmpty)
   }
 
+  func testFailureRateAddsUpEveryModelAndLeavesOutUntrackedDictations() {
+    let mai = "microsoft/mai-transcribe-2"
+    let all = summary([
+      stat(used: mai, requested: mai, failed: true),
+      stat(used: "whisper-large-v3-turbo", requested: mai),
+      stat(), stat(), stat(failed: true),
+      // From before failures were recorded: counted as dictations, not in the rate.
+      stat(requested: nil), stat(requested: nil),
+    ])
+
+    XCTAssertEqual(all.trackedDictations, 5)
+    XCTAssertEqual(all.failedDictations, 2)
+    XCTAssertEqual(all.failureRate ?? 0, 0.4, accuracy: 0.0001)
+    XCTAssertNil(summary([stat(requested: nil)]).failureRate)
+  }
+
   // MARK: - Names and formatting
 
   func testModelNamesComeFromTheCatalogues() {

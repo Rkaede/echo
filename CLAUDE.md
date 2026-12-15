@@ -61,7 +61,7 @@ xcodebuild -scheme Echo test
 Use the in-app route first because sandboxed builds may place logs under the app
 container:
 
-1. Open Echo Settings.
+1. Open Echo (menu bar › Open Echo, or ⌘,) and go to Settings › General.
 2. Click **Open Logs Folder**.
 3. Inspect the newest files in that folder.
 
@@ -195,7 +195,8 @@ The codebase follows MVVM pattern with clear separation:
    - `Profile.swift` - User profile system for different recording configurations
    - `TranscriptionHistory.swift` - SQLite-backed history storage models
    - `ChatCompletionModels.swift` - LLM post-processing API models
-   - `DictationStatistics.swift` - `StatisticsSummary`, which works out everything Statistics shows from history rows
+   - `DictationStatistics.swift` - `StatisticsSummary`, which works out everything Home and its statistics show from history rows
+   - `ProfileSummary.swift` - The line under each profile in the Profiles list, and what the editor's closed Advanced settings lists
    - `ScreenContext.swift` - What was on screen in the app being dictated into, and how it is laid out for a prompt
    - `AssistantModelOption.swift` - Models for writing, agents and prompt tuning (Claude on Anthropic or through OpenRouter, GPT OSS 120B on Groq), and which provider each is reached through (`routes`)
    - `AssistantRecords.swift` - `PromptTuningRun` and `AgentTask`, the rows behind prompt tuning and the Agents window
@@ -207,13 +208,15 @@ The codebase follows MVVM pattern with clear separation:
 
 3. **Views/** - SwiftUI interfaces
    - `OverlayView.swift` - Floating status window (300x60 with padding for animations)
-   - `SettingsView.swift` - Main settings interface with sections for general preferences, providers (API keys), shortcuts, profiles and history
-   - `ProfilesSettingsView.swift` - Profile management interface
+   - `MainWindowView.swift` - The main window (menu bar › Open Echo, ⌘,): a sidebar with Home, Profiles and History, and Settings pinned at the bottom. `MainWindowModel.shared` holds the page, the Settings tab and the profile being edited, so other code can open a page (`show`, `showSettings`, `showHistory(selecting:)`). Also the shared page pieces (`PageHeader`, `mainCard`, `MainPageLayout`)
+   - `HomeView.swift` - Home: stat tiles, dictations per day or week, the three latest dictations, and the rest of the statistics under Details
+   - `SettingsView.swift` - The Settings page's sections (General, Providers, Shortcuts, Sound, History, Permissions, About), shown behind pills in the main window, and shared helpers such as `SettingsCaption`
+   - `ProfilesView.swift` - The Profiles page: one row per profile (context menu for set default, duplicate, enable and delete), and the editor that replaces the list while a profile is edited, with Advanced settings closed by default
    - `OnboardingView.swift` - First-time setup flow for permissions and API key
    - `HistoryView.swift` - Transcription history browser with search and audio playback
-   - `StatisticsView.swift` - Settings › Statistics: totals, dictation length, then speed and failure rates for transcription models and for clean-up models
+   - `StatisticsView.swift` - The statistics on Home: tiles and activity (`.overview`), then under Details dictation length, responsiveness, and speed and failure rates for transcription and clean-up models (`.details`)
    - `AssistantSettingsView.swift` - Settings › Assistant: learning from edits, writing, drafts, agents and screen reading
-   - `ProfileAssistantSections.swift` - The profile editor's sections (transcription, writing, prompt tuning). Each is one line showing its setting (`ProfileSectionRow`) and opens in place, one at a time
+   - `ProfileAssistantSections.swift` - Rows the profile editor shares: the transcription model and live fallback, the writing model and instructions, prompt tuning, and the ElevenLabs tidy toggle
    - `DraftPanel.swift` - The floating draft above the recording pill; it never takes focus
    - `NoteWindowController.swift` - Shows an exported note (`note.html`) in a WKWebView window; the page's delete and undo buttons message Echo through the `note` handler
    - `AgentsView.swift` - The Agents window (menu bar › Agents) listing spoken tasks and their results
@@ -355,7 +358,7 @@ After transcription, `DictationRoute.decide` picks one route, in this order:
   including failed attempts, clipboard-restore and modifier waits, paste). Shortcut times come from
   the event tap (`keyTime`), kept through a stop pressed while the mic is still starting
 - Each dictation logs one `Latency:` line (no text, keys or audio). With History on, the figures go
-  on its row (schema v11); Statistics › Responsiveness shows median, p95 and counts
+  on its row (schema v11); Home › Details › Responsiveness shows median, p95 and counts
 - Stop-to-paste counts only successful dictation pastes: notes, agents, compose, retries,
   cancellations and failed pastes are left out
 - Stopping no longer sleeps 100 ms: `AVAudioRecorder.stop()` closes the file, and the stopped
@@ -371,6 +374,10 @@ Overlay window configuration in `App.swift`:
 - Borderless with transparent background
 - 300x60 size with 20px horizontal padding for animations
 - Automatically repositions to active monitor
+
+The main window (`App.swift`, `MainWindowView`) replaces the old Settings and History windows. The
+menu bar menu opens it with **Open Echo** (⌘,); it floats like Settings did, and its size lives
+in `Constants.Windows` (960x680, at least 880x560).
 
 ### API Integration
 **Providers** (`Models/APIProvider.swift`): Groq and OpenRouter, both OpenAI-compatible, and
@@ -479,14 +486,14 @@ Package resolution stored in `Package.resolved`.
 ### To add a new profile:
 1. Update `DefaultProfilesProvider.swift` to add built-in profiles
 2. Modify `ProfilesService.swift` for profile management logic
-3. Update `ProfilesSettingsView.swift` for UI changes
+3. Update `ProfilesView.swift` for UI changes
 4. Consider database schema changes in `DatabaseService.swift`
 
 ### To add LLM post-processing features:
 1. Update `PostProcessing.swift` service for new processing logic
 2. Modify `ChatCompletionModels.swift` for new API models
 3. Update profile configuration in `Profile.swift` for new settings
-4. Add UI controls in `ProfilesSettingsView.swift`
+4. Add UI controls in `ProfilesView.swift`
 
 ### To change API provider:
 1. Add a case to `APIProvider` and update `APIClient.swift`

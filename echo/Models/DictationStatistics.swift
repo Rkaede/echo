@@ -177,6 +177,15 @@ struct StatisticsSummary: Equatable {
 
   var wordsPerDictation: Int { dictations > 0 ? Int((Double(words) / Double(dictations)).rounded()) : 0 }
 
+  /// Dictations in the range that recorded whether they failed (schema v9 on), failed or not.
+  var trackedDictations: Int { transcriptionTrouble.reduce(0) { $0 + $1.count } }
+  var failedDictations: Int { transcriptionTrouble.reduce(0) { $0 + $1.failed } }
+
+  /// Share of the tracked dictations whose transcription failed, 0 to 1; `nil` with none tracked.
+  var failureRate: Double? {
+    trackedDictations > 0 ? Double(failedDictations) / Double(trackedDictations) : nil
+  }
+
   /// Change in dictations against the period before, as a fraction; `nil` with nothing to compare.
   var dictationChange: Double? {
     guard let previousDictations, previousDictations > 0 else { return nil }

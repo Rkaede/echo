@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct HistoryView: View {
+  /// A row to select when the view opens, such as one picked on Home.
+  var initialSelection: UUID?
+
   @ObservedObject private var historyManager = HistoryManager.shared
   @State private var searchText = ""
   @State private var selectedTranscription: TranscriptionHistory?
@@ -106,7 +109,7 @@ struct HistoryView: View {
             historyListWithoutSearch
           }
         }
-        .frame(minWidth: 350, maxWidth: 500)
+        .frame(minWidth: 300, idealWidth: 340, maxWidth: 500)
 
         // Right detail view
         VStack {
@@ -116,13 +119,18 @@ struct HistoryView: View {
             emptyDetailView
           }
         }
-        .frame(minWidth: 400)
-        .background(Color.white)
+        .frame(minWidth: 360)
+        .background(Color(nsColor: .textBackgroundColor))
       }
     }
     .onAppear {
       // Ensure we present the latest data when the window opens
       historyManager.refresh()
+      if let initialSelection {
+        selectedTranscription =
+          (historyManager.recentTranscriptions + historyManager.allTranscriptions)
+          .first { $0.id == initialSelection }
+      }
     }
     .alert("Delete All Transcriptions", isPresented: $showingDeleteAllAlert) {
       Button("Cancel", role: .cancel) {}

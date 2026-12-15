@@ -31,8 +31,12 @@ struct Constants {
     static let onboardingHeight: CGFloat = 600
     /// Height of a standard window title bar, hidden or not.
     static let titleBarHeight: CGFloat = 32
-    static let settingsWidth: CGFloat = 800
-    static let settingsHeight: CGFloat = 600
+    /// The main window (Open Echo): its first size and the smallest it can be resized to.
+    static let mainWidth: CGFloat = 960
+    static let mainHeight: CGFloat = 680
+    static let mainMinWidth: CGFloat = 880
+    static let mainMinHeight: CGFloat = 560
+    static let mainSidebarWidth: CGFloat = 190
   }
 
   struct API {

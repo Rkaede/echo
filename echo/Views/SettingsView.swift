@@ -28,144 +28,7 @@ struct FullHeightWindowConfigurator: NSViewRepresentable {
   }
 }
 
-enum SettingsSection: String, CaseIterable, Identifiable {
-  case general = "General"
-  case providers = "Providers"
-  case shortcuts = "Shortcuts"
-  case sound = "Sound"
-  case profiles = "Profiles"
-  case assistant = "Assistant"
-  case history = "History"
-  case statistics = "Statistics"
-  case permissions = "Permissions"
-  case about = "About"
-
-  var id: String { rawValue }
-
-  var icon: String {
-    switch self {
-    case .general: return "gearshape"
-    case .providers: return "key"
-    case .shortcuts: return "keyboard"
-    case .sound: return "speaker.2"
-    case .profiles: return "person.crop.square"
-    case .assistant: return "sparkles"
-    case .history: return "clock.arrow.circlepath"
-    case .statistics: return "chart.bar"
-    case .permissions: return "lock.shield"
-    case .about: return "info.circle"
-    }
-  }
-}
-
-struct SettingsView: View {
-  /// Fixed, so the sidebar can't be dragged wider than its items need.
-  static let sidebarWidth: CGFloat = 180
-
-  @ObservedObject private var settings = SettingsManager.shared
-  @EnvironmentObject private var updateManager: UpdateManager
-  @State private var selectedSection: SettingsSection? = .profiles
-
-  var body: some View {
-    ZStack {
-      // Window configurator to enable full height content
-      FullHeightWindowConfigurator()
-        .frame(width: 0, height: 0)
-
-      HSplitView {
-        // Sidebar. Plain buttons rather than a List, whose blank area takes clicks itself and
-        // would stop the window being dragged from there.
-        VStack(alignment: .leading, spacing: 2) {
-          ForEach(SettingsSection.allCases) { section in
-            SettingsSidebarRow(
-              section: section,
-              isSelected: (selectedSection ?? .profiles) == section,
-              select: { selectedSection = section }
-            )
-          }
-          Spacer(minLength: 0)
-        }
-        // The sidebar already starts below the title bar, so the first item sits just under the
-        // window's close, minimise and zoom buttons.
-        .padding(.top, 4)
-        .padding(.horizontal, 10)
-        .background(Color(NSColor.windowBackgroundColor))
-        .frame(width: Self.sidebarWidth)
-
-        // Detail
-        ScrollView {
-          destinationView(for: selectedSection ?? .profiles)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(.vertical, 8)
-        }
-        .frame(minWidth: 450, maxWidth: .infinity)
-        .ignoresSafeArea(.all)
-        .background(Color.clear)
-      }
-    }
-    // Drag from any empty space to move the window.
-    .modifier(DragsWindow())
-    .frame(
-      minWidth: Constants.Windows.settingsWidth, minHeight: Constants.Windows.settingsHeight,
-      maxHeight: .infinity
-    )
-    .ignoresSafeArea(.all)
-    .environmentObject(updateManager)
-  }
-
-  @ViewBuilder
-  private func destinationView(for section: SettingsSection) -> some View {
-    switch section {
-    case .general:
-      GeneralSettingsView()
-    case .providers:
-      ProvidersSettingsView()
-    case .shortcuts:
-      ShortcutsSettingsView()
-    case .sound:
-      SoundSettingsView()
-    case .profiles:
-      ProfilesSettingsView(onOpenShortcuts: { selectedSection = .shortcuts })
-    case .assistant:
-      AssistantSettingsView(onOpenHistorySettings: { selectedSection = .history })
-    case .history:
-      HistorySettingsView()
-    case .statistics:
-      StatisticsSettingsView()
-    case .permissions:
-      PermissionsSettingsView()
-    case .about:
-      AboutView()
-    }
-  }
-}
-
-private struct SettingsSidebarRow: View {
-  let section: SettingsSection
-  let isSelected: Bool
-  let select: () -> Void
-
-  var body: some View {
-    Button(action: select) {
-      HStack(spacing: 8) {
-        // A fixed column keeps the titles lined up whatever the icon's width.
-        Image(systemName: section.icon)
-          .frame(width: 18)
-        Text(section.rawValue)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.vertical, 7)
-      .padding(.horizontal, 8)
-      .foregroundStyle(isSelected ? Color.white : Color.primary)
-      .background(
-        RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor : Color.clear)
-      )
-      .contentShape(RoundedRectangle(cornerRadius: 6))
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-  }
-}
+// The sections of the main window's Settings page (`SettingsTab`), and the pieces they share.
 
 struct GeneralSettingsView: View {
   @EnvironmentObject private var updateManager: UpdateManager
@@ -748,9 +611,11 @@ struct PermissionsSettingsView: View {
 }
 
 extension View {
-  /// The inset every settings pane shares, so the grouped form cards line up from pane to pane.
+  /// The inset every settings pane shares, so the grouped form cards line up from pane to pane
+  /// and with the pills above them. The form's own inset puts the cards at
+  /// `MainPageLayout.inset`.
   func settingsPanePadding() -> some View {
-    padding(EdgeInsets(top: 0, leading: 20, bottom: 20, trailing: 0))
+    padding(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
   }
 }
 
@@ -1175,49 +1040,8 @@ struct SoundPickerMenu: View {
   }
 }
 
-#if DEBUG
-  import AppKit
-
-  private final class _PreviewWindowAccessorView: NSView {
-    var onWindowChanged: ((NSWindow?) -> Void)?
-
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      onWindowChanged?(window)
-    }
-  }
-
-  private struct PreviewWindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> _PreviewWindowAccessorView {
-      let view = _PreviewWindowAccessorView()
-      view.onWindowChanged = { window in
-        guard
-          let window,
-          ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-        else { return }
-
-        window.title = "Settings"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.styleMask.insert(.fullSizeContentView)
-        window.styleMask.remove(.titled)
-        window.styleMask.insert(.borderless)
-        window.isMovableByWindowBackground = true
-        window.level = .floating
-      }
-      return view
-    }
-
-    func updateNSView(_ nsView: _PreviewWindowAccessorView, context: Context) {}
-  }
-#endif
-
 #Preview {
-  SettingsView()
-    .frame(width: Constants.Windows.settingsWidth, height: Constants.Windows.settingsHeight)
-    .ignoresSafeArea()
+  GeneralSettingsView()
+    .frame(width: 770, height: 600)
     .environmentObject(UpdateManager(startImmediately: false))
-    #if DEBUG
-      .background(PreviewWindowConfigurator())
-    #endif
 }

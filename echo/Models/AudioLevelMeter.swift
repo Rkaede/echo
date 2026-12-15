@@ -5,8 +5,8 @@ import Foundation
 ///
 /// Deliberately kept out of `AppState`: it publishes on every metering tick (~33 times a
 /// second while recording), and every view observing it re-renders at that rate. Only
-/// `OverlayWaveformView` should observe it, so the app's scenes, menu bar, and the History
-/// and Settings windows don't re-run their bodies on every mic tick.
+/// `OverlayWaveformView` should observe it, so the app's scenes, menu bar, and the main window
+/// don't re-run their bodies on every mic tick.
 @MainActor
 final class AudioLevelMeter: ObservableObject {
   static let shared = AudioLevelMeter()

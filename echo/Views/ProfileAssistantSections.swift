@@ -1,55 +1,5 @@
 import SwiftUI
 
-/// The parts of the profile editor that open in place. One is open at a time.
-enum ProfileEditorSection: Hashable {
-  case transcription
-  case cleanup
-  case tuning
-  case writing
-}
-
-/// One line of the profile editor: a section's name and what it is set to. Clicking it shows
-/// the section's controls as the rows underneath and closes whichever section was open.
-struct ProfileSectionRow<Content: View>: View {
-  let title: String
-  let summary: String
-  let section: ProfileEditorSection
-  @Binding var expanded: ProfileEditorSection?
-  @ViewBuilder var content: () -> Content
-
-  private var isOpen: Bool { expanded == section }
-
-  var body: some View {
-    Button {
-      withAnimation(.easeInOut(duration: 0.15)) {
-        expanded = isOpen ? nil : section
-      }
-    } label: {
-      HStack(spacing: 12) {
-        Text(title)
-          .fontWeight(.medium)
-        Spacer(minLength: 12)
-        Text(summary)
-          .foregroundColor(.secondary)
-          .lineLimit(1)
-          .truncationMode(.tail)
-        Image(systemName: "chevron.right")
-          .font(.caption.weight(.semibold))
-          .foregroundColor(.secondary)
-          .rotationEffect(.degrees(isOpen ? 90 : 0))
-      }
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(title)
-    .accessibilityValue("\(summary), \(isOpen ? "expanded" : "collapsed")")
-
-    if isOpen {
-      content()
-    }
-  }
-}
-
 /// Profile editor, Transcription: one list of every model, live or uploaded. A live model also
 /// asks where the recording goes when the live text does not arrive.
 struct ProfileTranscriptionRows: View {
@@ -68,17 +18,8 @@ struct ProfileTranscriptionRows: View {
       set: { $0.apply(to: &profile) })
   }
 
-  /// What the row shows while the section is closed.
-  static func summary(for profile: Profile) -> String {
-    if let config = profile.liveTranscriptionConfig {
-      return "\(config.model.label) · as you speak"
-    }
-    return TranscriptionData.modelOptions.first { $0.value == profile.transcriptionModel }?.label
-      ?? profile.transcriptionModel
-  }
-
   var body: some View {
-    Picker("Model", selection: choice) {
+    Picker("Transcription model", selection: choice) {
       Section("As you speak") {
         ForEach(TranscriptionChoice.liveChoices, id: \.self) { choice in
           if case .live(let model, let route) = choice {
@@ -105,24 +46,6 @@ struct ProfileTranscriptionRows: View {
       }
       if let uploadModel {
         MissingKeyNote(provider: uploadModel.provider, settings: settings)
-      }
-
-      if config.route == .elevenLabs {
-        Toggle(
-          isOn: Binding(
-            get: { config.nativeEditing },
-            set: { on in
-              profile.liveTranscription = LiveTranscriptionConfig(
-                model: config.model, route: config.route, nativeEditing: on
-              ).storageValue
-            })
-        ) {
-          Text("Let ElevenLabs tidy the text")
-          Text("Experimental. Replaces clean-up, for a 30% premium.")
-        }
-        .help(
-          "Removes filler words and fixes punctuation in place of clean-up, billed for at least 10 seconds per segment. The text as heard is kept in History."
-        )
       }
 
       SettingsCaption(liveCaption(for: config))
@@ -161,7 +84,8 @@ struct ProfileTranscriptionRows: View {
   }
 }
 
-/// Profile editor, compose mode: what the writer should keep to.
+/// Profile editor, compose mode: the writing model, which every compose profile shares, and
+/// what the writer should keep to for this profile.
 struct ProfileWritingRows: View {
   @Binding var profile: Profile
   @ObservedObject var settings: SettingsManager
@@ -173,23 +97,51 @@ struct ProfileWritingRows: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Instructions")
-        .font(.subheadline)
-        .fontWeight(.medium)
-
-      ProfileTextEditor(text: $profile.composeInstructions, minHeight: 60)
-
-      SettingsCaption(
-        "Optional. Say what you want written, like “tell her Thursday works but push it to three”, and Echo writes it from the window you are in. Add anything it should keep to here, such as a sign-off or how formal to be."
-      )
+    LabeledContent("Writing model") {
+      Text(model.map { "\($0.label) · \($0.provider.displayName)" } ?? "None")
     }
+    .help("Chosen in Settings › Assistant, for every profile that writes for you")
 
-    // The section's own line already names the model.
     if model == nil {
       SettingsWarning(
         "Add an OpenRouter or Groq API key in Providers settings to write with this profile.")
     }
+
+    VStack(alignment: .leading, spacing: 8) {
+      ProfileTextEditor(
+        text: $profile.composeInstructions, minHeight: 96,
+        placeholder: "Optional. A sign-off, how formal to be…"
+      )
+      .accessibilityLabel("Writing instructions")
+
+      SettingsCaption(
+        "Say what you want written, like “tell her Thursday works but push it to three”, and Echo writes it from the window you are in."
+      )
+    }
+  }
+}
+
+/// ElevenLabs' own clean-up of live text. Only offered on the ElevenLabs route.
+struct ProfileTidyToggle: View {
+  @Binding var profile: Profile
+  let config: LiveTranscriptionConfig
+
+  var body: some View {
+    Toggle(
+      isOn: Binding(
+        get: { config.nativeEditing },
+        set: { on in
+          profile.liveTranscription = LiveTranscriptionConfig(
+            model: config.model, route: config.route, nativeEditing: on
+          ).storageValue
+        })
+    ) {
+      Text("Let ElevenLabs tidy the text")
+      Text("Experimental. Replaces clean-up, for a 30% premium.")
+    }
+    .help(
+      "Removes filler words and fixes punctuation in place of clean-up, billed for at least 10 seconds per segment. The text as heard is kept in History."
+    )
   }
 }
 
@@ -197,6 +149,7 @@ struct ProfileWritingRows: View {
 struct ProfileTextEditor: View {
   @Binding var text: String
   let minHeight: CGFloat
+  var placeholder: String?
 
   var body: some View {
     TextEditor(text: $text)
@@ -204,6 +157,15 @@ struct ProfileTextEditor: View {
       .font(.body)
       .frame(minHeight: minHeight)
       .scrollIndicators(.never)
+      .overlay(alignment: .topLeading) {
+        if let placeholder, text.isEmpty {
+          // Where the editor draws its first line.
+          Text(placeholder)
+            .foregroundStyle(.tertiary)
+            .padding(.leading, 5)
+            .allowsHitTesting(false)
+        }
+      }
       .padding(10)
       .background(.background)
       .clipShape(RoundedRectangle(cornerRadius: 6))

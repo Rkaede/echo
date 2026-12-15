@@ -27,10 +27,12 @@ struct EchoApp: App {
     _updateManager = StateObject(wrappedValue: updateManager)
   }
 
+  /// The window Open Echo shows: Home, Profiles, History and Settings.
+  static let mainWindowID = "main"
+
   var body: some Scene {
     onboardingWindow
-    settingsWindow
-    historyWindow
+    mainWindow
     menuBarExtra
   }
 
@@ -51,27 +53,18 @@ struct EchoApp: App {
     .defaultLaunchBehavior(settings.hasCompletedOnboarding ? .suppressed : .presented)
   }
 
-  private var settingsWindow: some Scene {
-    Window("Settings", id: "settings") {
-      SettingsView()
+  private var mainWindow: some Scene {
+    Window("Echo", id: Self.mainWindowID) {
+      MainWindowView()
         .environmentObject(updateManager)
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }
     .restorationBehavior(.disabled)
     .windowLevel(.floating)
-    .defaultSize(width: Constants.Windows.settingsWidth, height: Constants.Windows.settingsHeight)
+    .defaultSize(width: Constants.Windows.mainWidth, height: Constants.Windows.mainHeight)
     .defaultLaunchBehavior(.suppressed)
     .windowStyle(.hiddenTitleBar)
-  }
-
-  private var historyWindow: some Scene {
-    Window("Echo History", id: "history") {
-      HistoryView()
-    }
-    .restorationBehavior(.disabled)
-    .defaultSize(width: 900, height: 600)
-    .defaultLaunchBehavior(.suppressed)
   }
 
   private var menuBarExtra: some Scene {
@@ -83,20 +76,16 @@ struct EchoApp: App {
 
   private var menuContent: some View {
     Group {
-      Button("History...") {
-        openHistoryWindow()
+      Button("Open Echo") {
+        showWindow(id: Self.mainWindowID)
       }
+      .keyboardShortcut(",", modifiers: .command)
 
       if settings.agentsEnabled {
         Button(agentsMenuTitle) {
           AgentsWindowController.shared.show()
         }
       }
-
-      Button("Settings...") {
-        openSettingsWindow()
-      }
-      .keyboardShortcut(",", modifiers: .command)
 
       Divider()
 
@@ -181,14 +170,6 @@ struct EchoApp: App {
     showWindow(id: "onboarding")
   }
   #endif
-
-  private func openHistoryWindow() {
-    showWindow(id: "history")
-  }
-
-  private func openSettingsWindow() {
-    showWindow(id: "settings")
-  }
 
   /// Opens a window scene and brings it forward; a menu bar app is not active by default.
   private func showWindow(id: String) {

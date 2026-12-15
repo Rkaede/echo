@@ -81,7 +81,7 @@ OpenRouter and Groq are pay-as-you-go services. For most people, everyday dictat
 
 ### Setup Presets
 
-Both presets run through OpenRouter out of the box and can be customized per profile in **Settings › Profiles**.
+Both presets run through OpenRouter out of the box and can be customized per profile on the **Profiles** page.
 
 | Preset | Transcription | Clean-Up | Languages | Error Rate | Typical Wait | Est. Cost |
 | --- | --- | --- | --- | --- | --- | --- |

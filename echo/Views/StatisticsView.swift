@@ -1,49 +1,39 @@
 import Charts
 import SwiftUI
 
-/// Settings › Statistics: how much the user dictates, and how fast and how reliable each
+/// Home's figures: how much the user dictates, and how fast and how reliable each
 /// transcription and clean-up model has been for them. All of it comes from the history
-/// database through `StatisticsSummary`.
-struct StatisticsSettingsView: View {
+/// database through `StatisticsSummary`. The overview is Home's tiles and activity chart; the
+/// details are everything else, on Home's Statistics page.
+struct StatisticsView: View {
+  enum Part {
+    case overview
+    case details
+  }
+
   private enum LengthUnit: String, CaseIterable, Identifiable {
     case words = "Words"
     case seconds = "Seconds"
     var id: String { rawValue }
   }
 
-  @ObservedObject private var historyManager = HistoryManager.shared
+  let summary: StatisticsSummary
+  let range: StatisticsRange
+  let part: Part
   @ObservedObject private var settings = SettingsManager.shared
-  @State private var range: StatisticsRange = .allTime
   @State private var lengthUnit: LengthUnit = .words
-  @State private var summary: StatisticsSummary?
-
-  /// `summary` is shown until the history loads; previews and tests pass one.
-  init(summary: StatisticsSummary? = nil) {
-    _summary = State(initialValue: summary)
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      HStack {
-        Text("Statistics").font(.title3.weight(.semibold))
-        Spacer()
-        Picker("Date range", selection: $range) {
-          ForEach(StatisticsRange.allCases) { Text($0.label).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-      }
-
-      if let summary {
-        if summary.isEmpty {
-          emptyState
-        } else {
+      if summary.isEmpty {
+        emptyState
+      } else {
+        switch part {
+        case .overview:
           tiles(summary)
-          HStack(alignment: .top, spacing: 16) {
-            activitySection(summary)
-            lengthSection(summary)
-          }
+          activitySection(summary)
+        case .details:
+          lengthSection(summary)
           if !summary.responsiveness.isEmpty {
             responsivenessSection(summary.responsiveness)
           }
@@ -67,17 +57,7 @@ struct StatisticsSettingsView: View {
               fallsBack: false)
           }
         }
-      } else {
-        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
       }
-    }
-    .padding(.horizontal, 20)
-    .padding(.vertical, 12)
-    // A new dictation changes the count, which reloads the figures.
-    .task(id: "\(range.rawValue)-\(historyManager.totalCount)") {
-      let now = Date()
-      let rows = await historyManager.dictationStats(since: range.fetchStart(now: now))
-      summary = StatisticsSummary.make(rows: rows, range: range, now: now)
     }
   }
 
@@ -95,6 +75,8 @@ struct StatisticsSettingsView: View {
 
   // MARK: - Totals
 
+  /// One card per figure. A figure with nothing to go on, such as stop to paste before Echo
+  /// measured it, is left out rather than shown as a dash.
   private func tiles(_ summary: StatisticsSummary) -> some View {
     let change: String = {
       if let change = summary.dictationChange, let days = range.days {
@@ -106,24 +88,22 @@ struct StatisticsSettingsView: View {
       }
       return "in the last \(range.label)"
     }()
-    return StatisticsCard(padding: 0) {
-      HStack(alignment: .top, spacing: 0) {
-        tile("Dictations", summary.dictations.formatted(), change)
-        Divider()
-        tile(
-          "Words", StatisticsFormat.compact(summary.words),
-          "\(summary.wordsPerDictation) per dictation on average")
-        Divider()
-        tile(
-          "Time saved", StatisticsFormat.duration(summary.timeSaved),
-          "against typing at \(Int(StatisticsSummary.typingWordsPerMinute)) words a minute")
-        Divider()
-        tile(
-          "Typical wait", StatisticsFormat.seconds(summary.typicalWait),
-          "from end of recording to text")
+    return HStack(alignment: .top, spacing: 12) {
+      tile("Dictations", summary.dictations.formatted(), change)
+      tile(
+        "Words", StatisticsFormat.compact(summary.words),
+        "\(summary.wordsPerDictation) per dictation")
+      if let stopToPaste = summary.responsiveness.stopToPaste?.median {
+        tile("Stop to paste", StatisticsFormat.seconds(stopToPaste), "typical")
       }
-      .fixedSize(horizontal: false, vertical: true)
+      if let failureRate = summary.failureRate {
+        tile(
+          "Failed", StatisticsFormat.percent(failureRate),
+          "\(summary.failedDictations.formatted()) of \(summary.trackedDictations.formatted()) dictations")
+      }
     }
+    // Every card as tall as the tallest.
+    .fixedSize(horizontal: false, vertical: true)
   }
 
   private func tile(_ label: String, _ value: String, _ detail: String) -> some View {
@@ -135,7 +115,8 @@ struct StatisticsSettingsView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .mainCard()
     .accessibilityElement(children: .combine)
   }
 
@@ -515,8 +496,7 @@ private struct StatisticsCard<Content: View>: View {
     content
       .padding(padding)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-      .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08)))
+      .mainCard()
   }
 }
 
