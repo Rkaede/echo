@@ -107,7 +107,10 @@ actor DatabaseService {
     }
 
     private func openDatabase() {
-        if sqlite3_open(dbPath, &db) == SQLITE_OK {
+        // The history, profile, cost and assistant repositories are separate actors that share this
+        // connection, and macOS's SQLite does not lock a connection unless asked to.
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        if sqlite3_open_v2(dbPath, &db, flags, nil) == SQLITE_OK {
             print("DatabaseService: Opened database at \(dbPath)")
         } else {
             print("DatabaseService: Unable to open database: \(String(cString: sqlite3_errmsg(db)))")
