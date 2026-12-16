@@ -215,7 +215,7 @@ struct AssistantSettingsView: View {
         .lineLimit(1...4)
         .autocorrectionDisabled()
 
-        handoffRow
+        handoffRows
       }
       .disabled(!settings.agentsEnabled)
     }
@@ -226,41 +226,74 @@ struct AssistantSettingsView: View {
     return keyword.isEmpty ? AgentTrigger.defaultKeyword : keyword
   }
 
-  /// Echo is sandboxed, so it cannot run a coding agent itself. It can run a script the user
-  /// installs in its scripts folder, which macOS lets only the user write to.
-  private var handoffRow: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("Coding agent hand-off")
-          Text(
-            hasHandoffScript
-              ? "Installed. Agents can pass programming tasks to it."
-              : "Lets agents pass programming tasks to Claude Code. Paste the command into Terminal to install the script, then edit it to suit."
-          )
-          .font(.caption)
-          .foregroundColor(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+  /// Where programming tasks go, and the project they are about.
+  @ViewBuilder
+  private var handoffRows: some View {
+    let handoff = settings.agentCodingHandoff
 
-        Button(action: copyInstallCommand) {
-          ZStack {
-            Text("Copy Install Command").opacity(copiedInstallCommand ? 0 : 1)
-            Text("Copied").opacity(copiedInstallCommand ? 1 : 0)
-          }
-        }
-        .buttonStyle(.bordered)
-        .fixedSize()
-      }
+    Picker("Send coding tasks to", selection: $settings.agentCodingHandoff) {
+      ForEach(CodingHandoff.allCases) { Text($0.label).tag($0) }
+    }
+    .pickerStyle(.menu)
 
-      if hasHandoffScript {
-        TextField(
-          "Project folder", text: $settings.agentWorkingDirectory,
-          prompt: Text("~/code/my-project")
+    switch handoff {
+    case .off: EmptyView()
+    case .claude, .codex:
+      if handoff.isInstalled {
+        SettingsCaption(
+          "Ask for work on code and the task opens in \(handoff.label), typed in for you to check and send."
         )
-        .autocorrectionDisabled()
+      } else {
+        SettingsWarning("\(handoff.label) is not installed on this Mac.")
       }
+    case .script: scriptRow
+    }
+
+    if handoff != .off {
+      SettingsActionRow(title: "Project folder", detail: projectFolder) {
+        Button("Choose…", action: chooseProjectFolder)
+      }
+    }
+  }
+
+  private var projectFolder: String {
+    let folder = settings.agentWorkingDirectory
+    return folder.isEmpty ? "None" : (folder as NSString).abbreviatingWithTildeInPath
+  }
+
+  private func chooseProjectFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.prompt = "Choose"
+    if !settings.agentWorkingDirectory.isEmpty {
+      panel.directoryURL = URL(
+        fileURLWithPath: (settings.agentWorkingDirectory as NSString).expandingTildeInPath)
+    }
+    guard panel.runModal() == .OK, let folder = panel.url else { return }
+    settings.agentWorkingDirectory = folder.path
+  }
+
+  private var scriptRow: some View {
+    HStack(spacing: 12) {
+      Text(
+        hasHandoffScript
+          ? "Installed. Agents can pass programming tasks to it."
+          : "Runs Claude Code in the background and reports back. Paste the command into Terminal to install the script, then edit it to suit."
+      )
+      .font(.caption)
+      .foregroundColor(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      Button(action: copyInstallCommand) {
+        ZStack {
+          Text("Copy Install Command").opacity(copiedInstallCommand ? 0 : 1)
+          Text("Copied").opacity(copiedInstallCommand ? 1 : 0)
+        }
+      }
+      .buttonStyle(.bordered)
+      .fixedSize()
     }
   }
 

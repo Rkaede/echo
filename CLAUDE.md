@@ -271,6 +271,7 @@ The codebase follows MVVM pattern with clear separation:
    - `DraftSession.swift` / `DraftSteer.swift` - The draft shortcut's state, and reading a spoken steer as accept, dismiss or revise
    - `AgentTrigger.swift` - Matches the spoken keyword that turns a dictation into an agent task
    - `AgentService.swift` / `AgentTools.swift` - The agent loop, its tools and `AgentURLPolicy` (public web addresses only)
+   - `CodingHandoff.swift` - Where agents send programming tasks, and the links that open Claude and Codex
    - `ShortcutAdvisor.swift` - Suggests free shortcuts for a profile and finds conflicts with Echo's own and macOS's (`CopySymbolicHotKeys`); other apps' shortcuts cannot be read
    - `AssistantRepository.swift` - SQLite storage for tuning runs and agent tasks
    - `AssistantNotifier.swift` - Notifications for finished agent tasks and tuned prompts
@@ -350,8 +351,11 @@ After transcription, `DictationRoute.decide` picks one route, in this order:
 - **Agents**: up to 4 at once, 12 model turns each. Tools: the provider's web search (OpenRouter's
   or Anthropic's), `fetch_url`,
   `search_dictations` (off by default), `open_url`, `copy_to_clipboard`, `paste_text`,
-  `run_shortcut` (only names listed in settings) and `hand_off_to_coding_agent` (only when the user
-  has installed `agent-handoff.sh` in the app's Application Scripts folder). `AgentURLPolicy`
+  `run_shortcut` (only names listed in settings) and `hand_off_to_coding_agent` (where
+  `CodingHandoff` says: Claude or Codex open with the task and project folder filled in, through
+  `claude://code/new` or `codex://new`, and wait for the user to send it; or the user's own
+  `agent-handoff.sh` in the app's Application Scripts folder runs it and reports back; off by
+  default). `AgentURLPolicy`
   refuses loopback, private and link-local addresses, including after DNS and redirects.
 - **Screen reading** skips Echo itself, password managers, secure fields and secure input.
 - Screen, web and history text is always wrapped and described to the model as data, never as

@@ -80,8 +80,19 @@ class SettingsManager: ObservableObject {
   @AppStorage("agentHistoryAccess") var agentHistoryAccess = false
   /// Names of the Shortcuts an agent may run, one per line.
   @AppStorage("agentShortcutNames") var agentShortcutNames = ""
-  /// Folder passed to the hand-off script as the place to work in.
+  /// The project folder a programming task is handed off with.
   @AppStorage("agentWorkingDirectory") var agentWorkingDirectory = ""
+  @AppStorage("agentCodingHandoff") private var agentCodingHandoffRaw = ""
+
+  /// Where agents send programming tasks. Anyone who installed the script before there was a
+  /// choice keeps using it.
+  var agentCodingHandoff: CodingHandoff {
+    get {
+      CodingHandoff(rawValue: agentCodingHandoffRaw)
+        ?? (AgentTools.hasHandoffScript ? .script : .off)
+    }
+    set { agentCodingHandoffRaw = newValue.rawValue }
+  }
 
   var audioEngineIdlePolicy: AudioEngineIdlePolicy {
     get { AudioEngineIdlePolicy(rawValue: audioEngineIdlePolicyRaw) ?? .stopWhenIdle }

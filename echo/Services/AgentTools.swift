@@ -211,15 +211,30 @@ struct AgentTools {
             "input": text("Text to pass to the Shortcut, if it takes any."),
           ], required: ["name"]))
     }
-    if Self.hasHandoffScript {
+    if let description = handoffDescription {
       tools.append(
         tool(
-          "hand_off_to_coding_agent",
-          "Give a programming task to the coding agent on the user's Mac, which can read and change files in their project. Returns its report. Use it for work on code; it can take several minutes.",
+          "hand_off_to_coding_agent", description,
           ["task": text("The whole task, written so it can be done without asking anything.")],
           required: ["task"]))
     }
     return tools
+  }
+
+  /// What the model is told about handing off programming tasks, or nil when it cannot.
+  private var handoffDescription: String? {
+    let handoff = settings.agentCodingHandoff
+    switch handoff {
+    case .off: return nil
+    case .claude, .codex:
+      guard handoff.isInstalled else { return nil }
+      return
+        "Open a programming task in \(handoff.label) on the user's Mac, typed in for them to check and send. Use it for work on code. It does not start by itself and nothing is reported back, so say it is ready to send, not that the work is done."
+    case .script:
+      guard Self.hasHandoffScript else { return nil }
+      return
+        "Give a programming task to the coding agent on the user's Mac, which can read and change files in their project. Returns its report. Use it for work on code; it can take several minutes."
+    }
   }
 
   // MARK: - Running a tool
@@ -272,7 +287,12 @@ struct AgentTools {
 
     case "hand_off_to_coding_agent":
       guard let task = argument("task"), !task.isEmpty else { return "Error: no task." }
-      return await handOff(task)
+      let handoff = settings.agentCodingHandoff
+      switch handoff {
+      case .off: return "Error: the user has not chosen where to send programming tasks."
+      case .claude, .codex: return open(task, in: handoff)
+      case .script: return await runHandoffScript(task)
+      }
 
     default:
       return "Error: there is no tool called \(call.name)."
@@ -422,9 +442,19 @@ struct AgentTools {
     return "Started. Shortcuts does not report back what it did."
   }
 
-  /// Runs the user's hand-off script with the task and the working folder they chose. The
-  /// script runs outside the sandbox, which is why only the user can install it.
-  private func handOff(_ task: String) async -> String {
+  /// Opens the task in a coding app, with the project folder the user chose.
+  private func open(_ task: String, in app: CodingHandoff) -> String {
+    guard task.count <= CodingHandoff.maxTaskCharacters else {
+      return "Error: the task is too long. Keep it under \(CodingHandoff.maxTaskCharacters) characters."
+    }
+    guard let link = app.link(task: task, folder: settings.agentWorkingDirectory),
+      NSWorkspace.shared.open(link)
+    else { return "Error: \(app.label) could not be opened." }
+    return "Opened in \(app.label), ready for the user to check and send. It has not started."
+  }
+
+  /// Runs the user's hand-off script with the task and the working folder they chose.
+  private func runHandoffScript(_ task: String) async -> String {
     guard let scriptURL = Self.handoffScriptURL, Self.hasHandoffScript else {
       return "Error: no hand-off script is installed."
     }
