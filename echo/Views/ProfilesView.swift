@@ -65,11 +65,6 @@ struct ProfilesView: View {
             ProfileRow(profile: profile) { startEditing(profile: profile) }
               .contextMenu { contextMenu(for: profile) }
           }
-
-          SettingsCaption(
-            "Each row shows what the profile transcribes with and how the text is cleaned up.")
-            .padding(.horizontal, 4)
-            .padding(.top, 6)
         }
         .padding(.horizontal, MainPageLayout.inset)
         .padding(.top, MainPageLayout.contentTop)

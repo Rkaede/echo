@@ -215,7 +215,7 @@ The codebase follows MVVM pattern with clear separation:
    - `OnboardingView.swift` - First-time setup flow for permissions and API key
    - `HistoryView.swift` - Transcription history browser with search and audio playback
    - `StatisticsView.swift` - The statistics on Home: tiles and activity (`.overview`), then under Details dictation length, responsiveness, and speed and failure rates for transcription and clean-up models (`.details`)
-   - `AssistantSettingsView.swift` - Settings › Assistant: learning from edits, writing, drafts, agents and screen reading
+   - `AssistantSettingsView.swift` - Settings › Assistant: learning from edits, writing, drafts and agents (Screen Recording is in Settings › Permissions)
    - `ProfileAssistantSections.swift` - Rows the profile editor shares: the transcription model and live fallback, the writing model and instructions, prompt tuning, and the ElevenLabs tidy toggle
    - `DraftPanel.swift` - The floating draft above the recording pill; it never takes focus
    - `NoteWindowController.swift` - Shows an exported note (`note.html`) in a WKWebView window; the page's delete and undo buttons message Echo through the `note` handler
@@ -228,7 +228,7 @@ The codebase follows MVVM pattern with clear separation:
    - `AnthropicMessages.swift` - Turns an assistant request into Anthropic's Messages API shape and its reply back into a `ChatReply`
    - `GlobalShortcutMonitor.swift` - Push-to-talk mode monitoring (Fn key)
    - `PasteService.swift` - Simulates Cmd+V for auto-pasting
-   - `SettingsManager.swift` - UserDefaults for non-sensitive preferences
+   - `SettingsManager.swift` - UserDefaults for non-sensitive preferences. History and saved audio are on for new installs; `keepEarlierHistoryDefaults` writes the old "off" down for anyone who used Echo before that
    - `KeychainManager.swift` - Secure API key storage in macOS Keychain
    - `TranscriptionService.swift` - Coordinates recording and transcription
    - `UnifiedAudioEngine.swift` - Production-ready audio engine with thread-safe recording/playback (fully tested)

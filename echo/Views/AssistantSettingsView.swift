@@ -10,7 +10,6 @@ struct AssistantSettingsView: View {
   @State private var shortcutError: String?
   @State private var copiedInstallCommand = false
   @State private var hasHandoffScript = AgentTools.hasHandoffScript
-  @State private var canCaptureScreen = ScreenshotService.hasScreenCapturePermission
 
   var onOpenHistorySettings: (() -> Void)?
 
@@ -20,14 +19,12 @@ struct AssistantSettingsView: View {
       writingSection
       draftsSection
       agentsSection
-      screenSection
     }
     .formStyle(.grouped)
     .settingsPanePadding()
     .onAppear {
       settings.ensureAPIKeyLoaded()
       hasHandoffScript = AgentTools.hasHandoffScript
-      canCaptureScreen = ScreenshotService.hasScreenCapturePermission
     }
   }
 
@@ -295,28 +292,6 @@ struct AssistantSettingsView: View {
       try? await Task.sleep(for: .seconds(2))
       copiedInstallCommand = false
       hasHandoffScript = AgentTools.hasHandoffScript
-    }
-  }
-
-  // MARK: - Screen
-
-  private var screenSection: some View {
-    Section("Reading the Screen") {
-      LabeledContent("Screen Recording") {
-        if canCaptureScreen {
-          Text("Allowed").foregroundColor(.secondary)
-        } else {
-          Button("Allow…") {
-            _ = ScreenshotService.requestPermissionIfNeeded()
-            canCaptureScreen = ScreenshotService.hasScreenCapturePermission
-          }
-          .buttonStyle(.bordered)
-        }
-      }
-
-      SettingsCaption(
-        "Echo reads the window you are in through Accessibility, and only when a feature above needs it. Some apps expose no text that way. With Screen Recording allowed, Echo reads those from a capture of the window, on this Mac, and keeps no image. Password managers and password fields are skipped."
-      )
     }
   }
 }

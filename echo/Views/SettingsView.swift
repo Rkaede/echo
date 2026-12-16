@@ -167,41 +167,22 @@ struct GeneralSettingsView: View {
           "Check for updates automatically",
           isOn: $updateManager.automaticChecksEnabled)
 
-        HStack {
-          Button("Check for Updates...") {
-            updateManager.checkForUpdates()
+        SettingsActionRow(
+          title: "Version \(Bundle.main.appVersion)",
+          detail: updateManager.lastUpdateCheckDate.map {
+            "Last checked \(relativeDateFormatter.localizedString(for: $0, relativeTo: Date()))"
           }
-          .disabled(!updateManager.canCheckForUpdates)
-
-          Spacer()
-
-          if let lastCheckDate = updateManager.lastUpdateCheckDate {
-            Text("Last checked: \(lastCheckDate, formatter: relativeDateFormatter)")
-              .font(.caption)
-              .foregroundColor(.secondary)
-          }
+        ) {
+          Button("Check for Updates…") { updateManager.checkForUpdates() }
+            .disabled(!updateManager.canCheckForUpdates)
         }
-
-        Text("Version \(Bundle.main.appVersion)")
-          .font(.caption)
-          .foregroundColor(.secondary)
       }
 
       Section("Troubleshooting") {
-        HStack {
-          Button("Open Logs Folder") {
-            LoggingService.shared.openLogsFolder()
-          }
-          .buttonStyle(.bordered)
-
-          Spacer()
+        SettingsActionRow(title: "Diagnostic logs") {
+          Button("Open Logs Folder") { LoggingService.shared.openLogsFolder() }
         }
-
-        Text("Contains diagnostic logs for troubleshooting issues.")
-          .font(.caption)
-          .foregroundColor(.secondary)
       }
-
     }
     .formStyle(.grouped)
     .settingsPanePadding()
@@ -608,10 +589,36 @@ struct PermissionsSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 8)
       }
+
+      Section {
+        PermissionStatusView(
+          title: "Screen Recording",
+          description:
+            "For notes mode screenshots, and for reading windows that share no text through Accessibility",
+          icon: "rectangle.dashed.badge.record",
+          iconColor: .purple,
+          status: permissionManager.screenRecordingStatus,
+          onEnable: { permissionManager.requestScreenRecordingPermission() },
+          enableButtonLabel: "Grant",
+          enabledLabel: "Granted"
+        )
+        .padding(.vertical, 8)
+      } header: {
+        Text("Optional")
+          .font(.headline)
+          .fontWeight(.semibold)
+      } footer: {
+        SettingsCaption(
+          "Echo reads a window only when a feature you turned on needs it: drafts, agents, Write for me, picking the profile from the screen, or a profile that uses what is on screen. Windows are read on this Mac and no image is kept. Password managers and password fields are skipped."
+        )
+      }
     }
     .formStyle(.grouped)
     .settingsPanePadding()
-    .onAppear {
+    .onAppear { permissionManager.checkAllPermissions() }
+    .onReceive(
+      NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+    ) { _ in
       permissionManager.checkAllPermissions()
     }
   }
@@ -623,6 +630,35 @@ extension View {
   /// `MainPageLayout.inset`.
   func settingsPanePadding() -> some View {
     padding(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+  }
+}
+
+/// A row for something to press: what it acts on at the left, its buttons at the right. Unlike
+/// `LabeledContent`, the buttons are centred on the row when there is a second line.
+struct SettingsActionRow<Actions: View>: View {
+  let title: String
+  var detail: String?
+  @ViewBuilder let actions: Actions
+
+  var body: some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+        if let detail {
+          Text(detail)
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(detail)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      HStack(spacing: 8) { actions }
+        .buttonStyle(.bordered)
+        .fixedSize()
+    }
   }
 }
 
@@ -766,94 +802,26 @@ struct HistorySettingsView: View {
         }
 
         if settings.saveAudioWithHistory && settings.enableHistory {
-          VStack(alignment: .leading, spacing: 12) {
-            // Storage location
-            VStack(alignment: .leading, spacing: 6) {
-              Text("Storage Location:")
-                .font(.subheadline)
-                .fontWeight(.medium)
-
-              HStack {
-                Text(currentStoragePath)
-                  .font(.caption)
-                  .foregroundColor(.secondary)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-
-                Spacer()
-
-                Button("Change...") {
-                  showingFolderPicker = true
-                }
-                .buttonStyle(.bordered)
-              }
-            }
-
-            // Storage usage
-            HStack {
-
-              Spacer()
-
-              Button("Reveal in Finder") {
-                audioStorage.openStorageDirectory()
-              }
-              .buttonStyle(.bordered)
-            }
+          SettingsActionRow(title: "Storage location", detail: currentStoragePath) {
+            Button("Reveal in Finder") { audioStorage.openStorageDirectory() }
+            Button("Change…") { showingFolderPicker = true }
           }
-          .padding(.top, 8)
         }
       }
 
       Section("Data Management") {
-
-        // Audio Files Section
-        VStack(alignment: .leading, spacing: 12) {
-          Text("Audio Recordings")
-            .font(.subheadline)
-            .fontWeight(.medium)
-
-          Text(
-            "\(audioStorage.getAudioFileCount()) audio files (\(audioStorage.formattedStorageUsage))"
-          )
-          .font(.caption)
-          .foregroundColor(.secondary)
-
-          HStack(spacing: 12) {
-            Button("Delete Audio Only", role: .destructive) {
-              showingDeleteAllAudioAlert = true
-            }
-            .buttonStyle(.bordered)
+        SettingsActionRow(
+          title: "Audio recordings",
+          detail:
+            "\(audioStorage.getAudioFileCount()) files (\(audioStorage.formattedStorageUsage)). Transcriptions are kept."
+        ) {
+          Button("Delete Audio…", role: .destructive) { showingDeleteAllAudioAlert = true }
             .disabled(audioStorage.getAudioFileCount() == 0)
-
-            Spacer()
-          }
-
-          Text(
-            "Removes saved audio files but keeps transcription text history."
-          )
-          .font(.caption)
-          .foregroundColor(.secondary)
         }
 
-        // Complete Data Section
-        VStack(alignment: .leading, spacing: 12) {
-          Text("Complete History")
-            .font(.subheadline)
-            .fontWeight(.medium)
-
-          HStack(spacing: 12) {
-            Button("Delete Everything", role: .destructive) {
-              showingDeleteAllAlert = true
-            }
-            .buttonStyle(.bordered)
+        SettingsActionRow(title: "All history", detail: "Every transcription and recording.") {
+          Button("Delete Everything…", role: .destructive) { showingDeleteAllAlert = true }
             .disabled(historyManager.totalCount == 0)
-
-            Spacer()
-          }
-
-          Text("Removes all transcription history and all audio files.")
-            .font(.caption)
-            .foregroundColor(.secondary)
         }
       }
     }
@@ -883,13 +851,10 @@ struct HistorySettingsView: View {
       Button("Cancel", role: .cancel) {}
       Button("Clear All", role: .destructive) {
         historyManager.deleteAllTranscriptions()
-        if settings.saveAudioWithHistory {
-          audioStorage.deleteAllAudioFiles()
-        }
       }
     } message: {
       Text(
-        "This will permanently remove all transcription history\(settings.saveAudioWithHistory ? " and their audio recordings" : ""). This action cannot be undone."
+        "This will permanently remove all transcription history and every saved recording. This action cannot be undone."
       )
     }
     .alert("Clear Audio Recordings", isPresented: $showingDeleteAllAudioAlert) {

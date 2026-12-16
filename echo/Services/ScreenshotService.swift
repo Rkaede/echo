@@ -10,6 +10,11 @@ enum ScreenshotService {
     CGPreflightScreenCaptureAccess()
   }
 
+  private static let hasAskedKey = "hasAskedForScreenRecording"
+
+  /// Whether Echo has asked for Screen Recording before, in this or an earlier launch.
+  static var hasAskedForPermission: Bool { UserDefaults.standard.bool(forKey: hasAskedKey) }
+
   /// Prompts the user for Screen Recording permission when it has not been granted yet.
   /// Returns true when permission is currently available. The system prompt only
   /// appears once; afterwards the user must enable Echo in System Settings.
@@ -18,6 +23,7 @@ enum ScreenshotService {
     if CGPreflightScreenCaptureAccess() {
       return true
     }
+    UserDefaults.standard.set(true, forKey: hasAskedKey)
     let granted = CGRequestScreenCaptureAccess()
     log(
       "Screen Recording permission requested, granted: \(granted)",

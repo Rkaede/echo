@@ -14,6 +14,8 @@ class PermissionManager: ObservableObject {
   
   @Published var microphoneStatus: AppPermissionStatus = .unknown
   @Published var accessibilityStatus: AppPermissionStatus = .unknown
+  /// Optional, so it is `.granted` or `.unknown`: macOS does not say whether it was refused.
+  @Published private(set) var screenRecordingStatus: AppPermissionStatus = .unknown
   /// Whether Accessibility has been asked for since Echo launched.
   @Published private(set) var hasAskedForAccessibility = false
 
@@ -27,6 +29,7 @@ class PermissionManager: ObservableObject {
   func checkAllPermissions() {
     checkMicrophonePermission()
     checkAccessibilityPermission()
+    checkScreenRecordingPermission()
   }
   
   func checkMicrophonePermission() {
@@ -147,6 +150,26 @@ class PermissionManager: ObservableObject {
         self?.accessibilityCheckTimer = nil
         self?.checkAccessibilityPermission()
       }
+    }
+  }
+
+  private func checkScreenRecordingPermission() {
+    screenRecordingStatus = CGPreflightScreenCaptureAccess() ? .granted : .unknown
+  }
+
+  /// Asks for Screen Recording. macOS shows its own prompt only the first time, so later
+  /// requests open System Settings instead.
+  @MainActor
+  func requestScreenRecordingPermission() {
+    let hasAskedBefore = ScreenshotService.hasAskedForPermission
+    let granted = ScreenshotService.requestPermissionIfNeeded()
+    checkScreenRecordingPermission()
+    if !granted, hasAskedBefore { openScreenRecordingSettings() }
+  }
+
+  func openScreenRecordingSettings() {
+    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+      NSWorkspace.shared.open(url)
     }
   }
 
