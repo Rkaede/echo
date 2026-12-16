@@ -28,8 +28,10 @@ class SettingsManager: ObservableObject {
   @AppStorage("selectedModel") var selectedModel = Constants.API.whisperModel
   @AppStorage("hasCompletedOnboarding") var hasCompletedOnboarding = false
   @AppStorage("restoreClipboard") var restoreClipboard = true
-  @AppStorage("enableHistory") var enableHistory = false
-  @AppStorage("saveAudioWithHistory") var saveAudioWithHistory = false
+  /// On for new installs. Anyone who used Echo while these were off keeps them off
+  /// (`keepEarlierHistoryDefaults`).
+  @AppStorage("enableHistory") var enableHistory = true
+  @AppStorage("saveAudioWithHistory") var saveAudioWithHistory = true
   @AppStorage("audioStoragePath") var audioStoragePath = ""
   @AppStorage("audioStorageBookmark") var audioStorageBookmark = Data()
   @AppStorage("soundEnabled") var soundEnabled = true
@@ -158,7 +160,21 @@ class SettingsManager: ObservableObject {
   }
 
   private init() {
-    // Don't load anything on init - wait until needed
+    // Keys are not loaded here: they wait until needed.
+    Self.keepEarlierHistoryDefaults()
+  }
+
+  /// History and its recordings were off by default up to 0.0.7. Someone already using Echo
+  /// who never touched the switches chose nothing, so updating must not start keeping their
+  /// recordings: the old default is written down as their setting. Runs once per install.
+  nonisolated static func keepEarlierHistoryDefaults(in defaults: UserDefaults = .standard) {
+    let checkedKey = "checkedHistoryDefaults"
+    guard !defaults.bool(forKey: checkedKey) else { return }
+    defaults.set(true, forKey: checkedKey)
+    guard defaults.bool(forKey: "hasCompletedOnboarding") else { return }
+    for key in ["enableHistory", "saveAudioWithHistory"] where defaults.object(forKey: key) == nil {
+      defaults.set(false, forKey: key)
+    }
   }
   
   private func loadAPIKeyIfNeeded() {

@@ -35,4 +35,46 @@ final class SettingsManagerXCTests: XCTestCase {
     XCTAssertEqual(SettingsManager.formattedIdleTimeout(seconds: 300), "5 min")
     XCTAssertEqual(SettingsManager.formattedIdleTimeout(seconds: 1800), "30 min")
   }
+
+  // MARK: - History defaults
+
+  func testUpdatingKeepsHistoryOffForSomeoneWhoNeverChoseIt() throws {
+    let defaults = try makeDefaults()
+    defaults.set(true, forKey: "hasCompletedOnboarding")
+
+    SettingsManager.keepEarlierHistoryDefaults(in: defaults)
+
+    XCTAssertEqual(defaults.object(forKey: "enableHistory") as? Bool, false)
+    XCTAssertEqual(defaults.object(forKey: "saveAudioWithHistory") as? Bool, false)
+  }
+
+  func testUpdatingLeavesChoicesAlone() throws {
+    let defaults = try makeDefaults()
+    defaults.set(true, forKey: "hasCompletedOnboarding")
+    defaults.set(true, forKey: "enableHistory")
+
+    SettingsManager.keepEarlierHistoryDefaults(in: defaults)
+
+    XCTAssertEqual(defaults.object(forKey: "enableHistory") as? Bool, true)
+    // Recordings were never turned on, so they stay off.
+    XCTAssertEqual(defaults.object(forKey: "saveAudioWithHistory") as? Bool, false)
+  }
+
+  func testNewInstallKeepsTheNewDefaultsAfterOnboarding() throws {
+    let defaults = try makeDefaults()
+    SettingsManager.keepEarlierHistoryDefaults(in: defaults)
+    defaults.set(true, forKey: "hasCompletedOnboarding")
+
+    // The next launch.
+    SettingsManager.keepEarlierHistoryDefaults(in: defaults)
+
+    XCTAssertNil(defaults.object(forKey: "enableHistory"))
+    XCTAssertNil(defaults.object(forKey: "saveAudioWithHistory"))
+  }
+
+  private func makeDefaults() throws -> UserDefaults {
+    let name = "SettingsManagerXCTests.\(UUID().uuidString)"
+    addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+    return try XCTUnwrap(UserDefaults(suiteName: name))
+  }
 }
