@@ -20,6 +20,7 @@
 ### Improvements
 
 - **History is on for new installs,** with recordings saved for playback. If you already use Echo, your settings stay as they were. Turn either off in History settings.
+- **Check an API key.** Each key in Providers settings has a small tick beside it that asks the provider whether the key works.
 - **Screen Recording is in Permissions.** It has moved out of Assistant settings and sits with the other permissions, marked optional.
 - **Shortcut suggestions.** A profile without a shortcut offers a few free ones based on its name, or you can record your own. Echo tells you straight away when a shortcut is already used by Echo, and warns when macOS uses it too.
 - **Responsiveness in Statistics.** Echo now times each dictation from the shortcut: how long until the mic is ready, and from stopping to the text appearing, including the stages the old figures missed (stopping the mic, picking the profile, failed clean-up and inserting the text). Statistics shows the typical and slow waits with how many dictations they are based on. Older dictations are not included.

@@ -135,14 +135,15 @@ class SettingsManager: ObservableObject {
     }
     set {
       let oldValue = cachedAPIKey
-      cachedAPIKey = newValue
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      cachedAPIKey = trimmed
       hasLoadedAPIKey = true
-      
-      if newValue != oldValue {
-        if newValue.isEmpty {
+
+      if trimmed != oldValue {
+        if trimmed.isEmpty {
           keychainManager.deleteAPIKey()
         } else {
-          _ = keychainManager.saveAPIKey(newValue)
+          _ = keychainManager.saveAPIKey(trimmed)
         }
         objectWillChange.send()
       }

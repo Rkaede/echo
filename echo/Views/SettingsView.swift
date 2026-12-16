@@ -236,10 +236,8 @@ struct ProvidersSettingsView: View {
       }
 
       Section {
-        SecureField("API Key", text: $settings.openRouterAPIKey)
-          .textFieldStyle(.roundedBorder)
-        Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
-          .font(.caption)
+        APIKeyField(
+          service: .openRouter, key: $settings.openRouterAPIKey, keyPage: "openrouter.ai/keys")
       } header: {
         Text("OpenRouter")
       } footer: {
@@ -249,10 +247,8 @@ struct ProvidersSettingsView: View {
       }
 
       Section {
-        SecureField("API Key", text: $settings.apiKey)
-          .textFieldStyle(.roundedBorder)
-        Link("Get a key at console.groq.com/keys", destination: URL(string: "https://console.groq.com/keys")!)
-          .font(.caption)
+        APIKeyField(
+          service: .groq, key: $settings.apiKey, keyPage: "console.groq.com/keys")
       } header: {
         Text("Groq")
       } footer: {
@@ -264,13 +260,8 @@ struct ProvidersSettingsView: View {
       }
 
       Section {
-        SecureField("API Key", text: $settings.elevenLabsAPIKey)
-          .textFieldStyle(.roundedBorder)
-        Link(
-          "Get a key at elevenlabs.io/app/settings/api-keys",
-          destination: URL(string: "https://elevenlabs.io/app/settings/api-keys")!
-        )
-        .font(.caption)
+        APIKeyField(
+          service: .elevenLabs, key: $settings.elevenLabsAPIKey, keyPage: "elevenlabs.io/app/settings/api-keys")
       } header: {
         Text("ElevenLabs")
       } footer: {
@@ -282,13 +273,8 @@ struct ProvidersSettingsView: View {
       }
 
       Section {
-        SecureField("API Key", text: $settings.anthropicAPIKey)
-          .textFieldStyle(.roundedBorder)
-        Link(
-          "Get a key at platform.claude.com/settings/keys",
-          destination: URL(string: "https://platform.claude.com/settings/keys")!
-        )
-        .font(.caption)
+        APIKeyField(
+          service: .anthropic, key: $settings.anthropicAPIKey, keyPage: "platform.claude.com/settings/keys")
       } header: {
         Text("Anthropic")
       } footer: {

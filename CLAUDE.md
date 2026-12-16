@@ -223,6 +223,7 @@ The codebase follows MVVM pattern with clear separation:
 
 4. **Services/** - External integrations and utilities
    - `APIClient.swift` - Transcription and chat requests to Groq or OpenRouter, and assistant requests to Anthropic (see `APIProvider`), on one long-lived `URLSession` with per-request timing (`HTTPRequestTiming`)
+   - `APIKeyChecker.swift` - Asks a provider whether it accepts a key, with a read that costs nothing (the tick beside each key in Settings › Providers)
    - `LiveTranscriptionSession.swift` - Streams a recording to Scribe while it is made and returns the committed text on stop, or a failure that leaves the upload to run
    - `RecordingFileTailer.swift` - Reads the samples of the WAV AVAudioRecorder is still writing, for live transcription
    - `AnthropicMessages.swift` - Turns an assistant request into Anthropic's Messages API shape and its reply back into a `ChatReply`
@@ -272,6 +273,7 @@ The codebase follows MVVM pattern with clear separation:
 
 5. **Components/** - Reusable UI components
    - `PermissionStatusView.swift` - Permission status indicators
+   - `APIKeyField.swift` - A provider key field with its check button and the link to get a key
    - `AudioControlsView.swift` - Audio playback controls for history
    - `ColorPickerView.swift` - Profile color selection interface
    - `IconPickerView.swift` - Profile icon selection interface
