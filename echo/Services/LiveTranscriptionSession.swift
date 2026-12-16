@@ -194,9 +194,10 @@ actor LiveTranscriptionSession {
     }
     if let failure { return .failure(failure) }
 
-    let mayHaveAutoCommit = bytesSinceLastCommitEvent + pendingBytes >= limits.autoCommitWindowBytes
     await flush()
     if let failure { return .failure(failure) }
+    // Counted once everything is out: a chunk still being sent is in neither total.
+    let mayHaveAutoCommit = bytesSinceLastCommitEvent >= limits.autoCommitWindowBytes
     do {
       finalCommitSent = true
       commitsSent += 1

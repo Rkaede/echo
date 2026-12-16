@@ -284,14 +284,15 @@ final class LongDictationXCTests: XCTestCase {
       saved.append(try XCTUnwrap(store.save(recording, at: date)))
     }
 
-    XCTAssertEqual(store.latest, saved.last)
+    // By name: the temporary folder is a symlink, so the same file can have two paths.
+    XCTAssertEqual(store.latest?.lastPathComponent, saved[4].lastPathComponent)
     let kept = try FileManager.default.contentsOfDirectory(atPath: saved[0].deletingLastPathComponent().path)
     XCTAssertEqual(kept.count, FailedRecordingStore.keepCount)
     XCTAssertFalse(FileManager.default.fileExists(atPath: saved[0].path))
     XCTAssertTrue(FileManager.default.fileExists(atPath: recording.path), "the original is copied, not moved")
 
     store.remove(saved[4])
-    XCTAssertEqual(store.latest, saved[3])
+    XCTAssertEqual(store.latest?.lastPathComponent, saved[3].lastPathComponent)
   }
 
   // MARK: - Helpers
