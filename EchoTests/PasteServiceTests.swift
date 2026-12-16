@@ -311,6 +311,17 @@ struct PasteServiceTests {
     }
     #expect(state.errorRecoveryHint == nil)
   }
+
+  @Test func errorsClearOnTheirOwn() async throws {
+    let state = AppState()
+    state.setError("The text could not be inserted.", recoveryHint: "Press ⌘V to paste")
+    try await Task.sleep(for: .seconds(3))
+    #expect(state.status == .error)
+    try await Task.sleep(for: .seconds(1.5))
+    #expect(state.status == .idle)
+    #expect(state.errorMessage.isEmpty)
+    #expect(state.errorRecoveryHint == nil)
+  }
 }
 
 @MainActor

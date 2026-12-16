@@ -37,6 +37,7 @@
 - Notes are kept with your history. They used to be saved in a temporary folder, which macOS can empty.
 - Live transcription could miss the last words when a recording of about 30 seconds stopped while audio was still being sent.
 - Fixed a possible crash when Echo read and saved history, profiles or costs at the same moment.
+- Errors in the recording overlay clear after a few seconds. They used to stay up until the next recording.
 
 ## Echo 0.0.7
 

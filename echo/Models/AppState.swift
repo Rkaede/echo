@@ -128,7 +128,7 @@ class AppState: ObservableObject {
                 try await Task.sleep(nanoseconds: delay)
                 guard !Task.isCancelled else { return }
                 guard self.status == expectedStatus else { return }
-                self.status = .idle
+                self.updateStatus(.idle)
                 self.recordingMode = nil
             } catch {
                 // Task was cancelled, which is expected
@@ -148,7 +148,7 @@ class AppState: ObservableObject {
         errorCategory = ErrorCategory.categorize(from: message)
         errorRecoveryHint = recoveryHint
         errorTitle = title
-        status = .error
+        updateStatus(.error)
         log("Error categorized as: \(errorCategory?.rawValue ?? "Unknown")", category: loggerCategory, level: .debug)
     }
 
