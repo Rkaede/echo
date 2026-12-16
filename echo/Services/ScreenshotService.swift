@@ -27,7 +27,14 @@ enum ScreenshotService {
     return granted
   }
 
-  /// Captures a screen, excluding Echo's own overlay windows, and writes it as a PNG to
+  /// The window numbers of Echo's overlay panels (recording pill, drawing canvas, draft).
+  /// Echo's ordinary windows are left out of this list: a note can be about Echo itself, and
+  /// hiding them would put the drawing over whatever is behind them.
+  static func overlayWindowNumbers(in windows: [NSWindow]) -> Set<CGWindowID> {
+    Set(windows.filter { $0 is OverlayPanel }.compactMap { CGWindowID(exactly: $0.windowNumber) })
+  }
+
+  /// Captures a screen, excluding Echo's overlay panels, and writes it as a PNG to
   /// `url`. Without an annotation this is the screen the user is working on (the one
   /// with the mouse cursor). With one it is the annotated screen, with the strokes drawn
   /// in and the image cropped to the area they mark. Returns true on success.
@@ -58,10 +65,9 @@ enum ScreenshotService {
         return false
       }
 
-      // Leave Echo's own overlay windows (recording status, notes panel) out of the capture
-      let ownPid = ProcessInfo.processInfo.processIdentifier
-      let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownPid }
-      let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+      let overlayNumbers = overlayWindowNumbers(in: NSApp.windows)
+      let overlays = content.windows.filter { overlayNumbers.contains($0.windowID) }
+      let filter = SCContentFilter(display: display, excludingWindows: overlays)
 
       let scale = activeScreen?.backingScaleFactor ?? 2
       let configuration = SCStreamConfiguration()

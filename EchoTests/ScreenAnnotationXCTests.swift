@@ -116,4 +116,22 @@ final class ScreenAnnotationXCTests: XCTestCase {
       width: image.width
     )
   }
+
+  /// Echo's own windows can be what a note is about, so only the overlays are left out.
+  @MainActor
+  func testOnlyOverlayPanelsAreLeftOutOfScreenshots() {
+    let frame = NSRect(x: 0, y: 0, width: 100, height: 100)
+    let overlay = OverlayPanel(contentRect: frame, contentView: NSView())
+    let window = NSWindow(
+      contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer {
+      overlay.close()
+      window.close()
+    }
+
+    XCTAssertEqual(
+      ScreenshotService.overlayWindowNumbers(in: [overlay, window]),
+      [CGWindowID(overlay.windowNumber)])
+  }
 }
