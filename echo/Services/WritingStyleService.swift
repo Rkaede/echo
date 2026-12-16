@@ -35,8 +35,7 @@ final class WritingStyleService: ObservableObject {
   init(fileURL: URL? = nil) {
     self.fileURL =
       fileURL
-      ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Echo/writing-style.json")
+      ?? DataFolder.url.appendingPathComponent("writing-style.json")
     if let data = try? Data(contentsOf: self.fileURL) {
       let decoder = JSONDecoder()
       decoder.dateDecodingStrategy = .iso8601

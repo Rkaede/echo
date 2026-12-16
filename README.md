@@ -137,13 +137,14 @@ Both presets run through OpenRouter out of the box and can be customized per pro
 
 **What Echo does locally:**
 - Stores your OpenRouter, Groq and Anthropic API keys in the **macOS Keychain** (never in plain text).
-- Writes temporary WAV recordings to `/tmp/echo/` and deletes them after processing. If transcription fails, Echo keeps up to the three most recent failed recordings in Application Support so you can retry them from the menu bar.
+- Writes temporary WAV recordings to your temporary folder and deletes them after processing. If transcription fails, Echo keeps up to the three most recent failed recordings so you can retry them from the menu bar.
 - Saves **History** by default: raw and cleaned transcripts go into a local SQLite database, and recordings are kept beside it. What each request cost is stored there too, without its text. Turn either off, or delete what is stored, in Settings › History. If you used Echo before History was on by default, your setting stays as it was. Using **Copy Instructions** gives the coding agent you paste it into the path to that local database.
+- Keeps all of this in `~/Library/Application Support/io.littlecove.echo`. Echo 0.0.7 and earlier kept it in a sandbox container, which Echo copies from the first time it opens and leaves as it was. Echo no longer runs in the App Sandbox, because the sandbox stops an app reading the text field you dictated into.
 - Uses **Accessibility** for global shortcuts and simulating `⌘V` to insert text into the active app, and **Screen Recording** for Notes Mode screenshots.
 
 **What the Assistant features add:**
 - **Reading the screen.** Write for me profiles, drafts, agents, *Use what is on screen* and *Pick the profile from the screen* read text from the window you are in through Accessibility and send it to the model with your request. Nothing is read unless one of these is on. Password fields, password managers and anything typed under secure input are skipped. If you allow Screen Recording, windows that expose no text are read from a capture on your Mac; the image is not kept or uploaded.
-- **Learning from edits.** With History on, Echo reads the text field your dictation went into for up to three minutes and stores your corrected text locally. *Write in my style* and prompt tuning send recent History text to the model.
+- **Learning from edits.** With History on, Echo reads the text field your dictation went into for up to three minutes and stores your corrected text locally. See what it has kept in Settings › Assistant › Corrections. *Write in my style* and prompt tuning send recent History text to the model.
 - **Agents.** An agent reads public web pages, and a page can contain text written to mislead a model. Echo tells the agent to treat page, screen and history text as information only, blocks addresses on your Mac and local network, and limits what an agent can change: it can open a link, copy or insert text, run the Shortcuts you list, and call a hand-off script you install. Searching your dictations is off by default. These limits lower the risk; they do not remove it, so leave agents off if the windows you work in hold text you would not want sent anywhere.
 
 ## Troubleshooting

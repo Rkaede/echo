@@ -20,6 +20,9 @@ struct EchoApp: App {
   #endif
 
   init() {
+    // First, before anything opens the database or reads a setting.
+    SandboxMove.runAtLaunch()
+
     LoggingService.shared.startConsoleCapture()
 
     // Start updates at launch even when no windows or recording overlay are opened.

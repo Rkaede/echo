@@ -32,7 +32,7 @@ enum CleanupReviewPrompt {
 
       \(databasePath)
 
-      Open it read-only (`sqlite3 -readonly "\(databasePath)"`) and don't write to it. macOS may ask whether your terminal can access another app's data; that's expected.
+      Open it read-only (`sqlite3 -readonly "\(databasePath)"`) and don't write to it.
 
       Each dictation is a row in `transcription_history`:
 

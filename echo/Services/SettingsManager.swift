@@ -33,7 +33,6 @@ class SettingsManager: ObservableObject {
   @AppStorage("enableHistory") var enableHistory = true
   @AppStorage("saveAudioWithHistory") var saveAudioWithHistory = true
   @AppStorage("audioStoragePath") var audioStoragePath = ""
-  @AppStorage("audioStorageBookmark") var audioStorageBookmark = Data()
   @AppStorage("soundEnabled") var soundEnabled = true
   @AppStorage("soundOnRecordingStart") var soundOnRecordingStart = true
   @AppStorage("soundOnTranscriptionComplete") var soundOnTranscriptionComplete = true
@@ -360,91 +359,5 @@ class SettingsManager: ObservableObject {
   var providersWithKeys: Set<APIProvider> {
     ensureAPIKeyLoaded()
     return Set(APIProvider.allCases.filter(hasAPIKey(for:)))
-  }
-  
-  // MARK: - Security-Scoped Bookmark Management
-  
-  /// Sets a custom audio storage directory with security-scoped bookmark
-  /// - Parameter url: The directory URL to set
-  func setAudioStorageDirectory(_ url: URL) {
-    // Store the path for display purposes
-    audioStoragePath = url.path
-    
-    // Create and store security-scoped bookmark
-    do {
-      let bookmarkData = try url.bookmarkData(
-        options: [.withSecurityScope],
-        includingResourceValuesForKeys: nil,
-        relativeTo: nil
-      )
-      audioStorageBookmark = bookmarkData
-      print("SettingsManager: Saved security-scoped bookmark for \(url.path)")
-    } catch {
-      print("SettingsManager: Failed to create security-scoped bookmark: \(error)")
-      // Clear bookmark on failure but keep path for display
-      audioStorageBookmark = Data()
-    }
-  }
-  
-  /// Resolves the security-scoped bookmark to access the custom directory
-  /// - Returns: The resolved URL if bookmark is valid, nil otherwise
-  /// - Note: This method does NOT start security-scoped resource access. Use withSecurityScopedAccess() for file operations.
-  func resolveAudioStorageDirectory() -> URL? {
-    guard !audioStorageBookmark.isEmpty else {
-      return nil
-    }
-
-    do {
-      var isStale = false
-      let resolvedURL = try URL(
-        resolvingBookmarkData: audioStorageBookmark,
-        options: [.withSecurityScope],
-        relativeTo: nil,
-        bookmarkDataIsStale: &isStale
-      )
-
-      if isStale {
-        print("SettingsManager: Security-scoped bookmark is stale, clearing")
-        audioStorageBookmark = Data()
-        return nil
-      }
-
-      print("SettingsManager: Resolved security-scoped bookmark to \(resolvedURL.path)")
-      return resolvedURL
-
-    } catch {
-      print("SettingsManager: Failed to resolve security-scoped bookmark: \(error)")
-      audioStorageBookmark = Data()
-      return nil
-    }
-  }
-
-  /// Executes a closure with security-scoped access to the custom directory
-  /// - Parameter operation: The closure to execute with the directory URL
-  /// - Returns: The result of the operation, or nil if bookmark resolution fails
-  /// - Note: Properly manages startAccessingSecurityScopedResource/stopAccessingSecurityScopedResource lifecycle
-  func withSecurityScopedAccess<T>(_ operation: (URL) throws -> T) rethrows -> T? {
-    guard let url = resolveAudioStorageDirectory() else {
-      return nil
-    }
-
-    // Start accessing the security-scoped resource
-    guard url.startAccessingSecurityScopedResource() else {
-      print("SettingsManager: Failed to start accessing security-scoped resource")
-      return nil
-    }
-
-    // Ensure we always stop accessing the resource when done
-    defer {
-      url.stopAccessingSecurityScopedResource()
-    }
-
-    return try operation(url)
-  }
-  
-  /// Clears the custom audio storage directory and bookmark
-  func clearAudioStorageDirectory() {
-    audioStoragePath = ""
-    audioStorageBookmark = Data()
   }
 }

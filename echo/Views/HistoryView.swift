@@ -107,6 +107,14 @@ struct HistoryView: View {
       historyManager.refresh()
       selectIfNeeded()
     }
+    .task {
+      // The row may be older than the ones listed.
+      if let initialSelection,
+        let row = await historyManager.transcription(id: initialSelection)
+      {
+        selectedTranscription = row
+      }
+    }
     .onChange(of: historyManager.allTranscriptions.first?.id) { selectIfNeeded() }
     .alert("Delete All Transcriptions", isPresented: $showingDeleteAllAlert) {
       Button("Cancel", role: .cancel) {}

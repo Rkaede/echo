@@ -37,7 +37,8 @@ final class NotesModeService: ObservableObject {
     self.init(
       annotationOverlay: ScreenAnnotationOverlay(),
       requestScreenshotPermission: { ScreenshotService.requestPermissionIfNeeded() },
-      sessionRootDirectory: FileManager.default.temporaryDirectory,
+      // Not a temporary folder: macOS empties those after a few days.
+      sessionRootDirectory: DataFolder.url,
       captureScreenshot: { await ScreenshotService.capturePNG(to: $0, annotation: $1) },
       postProcessingModel: {
         let settings = SettingsManager.shared
@@ -90,7 +91,6 @@ final class NotesModeService: ObservableObject {
     let startDate = Date()
 
     let sessionDir = sessionRootDirectory
-      .appendingPathComponent("echo", isDirectory: true)
       .appendingPathComponent("notes", isDirectory: true)
       .appendingPathComponent("note-\(formatter.string(from: startDate))-\(UUID().uuidString)", isDirectory: true)
     let imagesDir = sessionDir.appendingPathComponent("images", isDirectory: true)

@@ -16,8 +16,7 @@ final class FailedRecordingStore: ObservableObject {
   init(directory: URL? = nil) {
     self.directory =
       directory
-      ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Echo/failed-recordings", isDirectory: true)
+      ?? DataFolder.url.appendingPathComponent("failed-recordings", isDirectory: true)
     latest = recordings().first
   }
 

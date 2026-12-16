@@ -819,14 +819,9 @@ struct HistorySettingsView: View {
       onCompletion: { result in
         switch result {
         case .success(let url):
-          if url.startAccessingSecurityScopedResource() {
-            defer { url.stopAccessingSecurityScopedResource() }
-
-            // Use the new setCustomStorageDirectory method which handles security-scoped bookmarks
-            if let errorMessage = audioStorage.setCustomStorageDirectory(url) {
-              print("Invalid storage path selected: \(errorMessage)")
-              // Could show an error alert here
-            }
+          if let errorMessage = audioStorage.setCustomStorageDirectory(url) {
+            print("Invalid storage path selected: \(errorMessage)")
+            // Could show an error alert here
           }
         case .failure(let error):
           print("Failed to select storage directory: \(error)")

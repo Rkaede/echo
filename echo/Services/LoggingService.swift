@@ -60,9 +60,7 @@ final class LoggingService {
     self.configuration = configuration
 
     // Set up log directory
-    let appSupportPath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-    let echoDirectory = appSupportPath.appendingPathComponent("Echo")
-    self.logDirectory = echoDirectory.appendingPathComponent("logs")
+    self.logDirectory = DataFolder.url.appendingPathComponent("logs")
 
     // Set up timestamp formatter with millisecond precision
     self.timestampFormatter = ISO8601DateFormatter()

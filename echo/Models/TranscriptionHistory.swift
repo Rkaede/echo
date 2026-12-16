@@ -21,6 +21,12 @@ enum EditOutcome: String, Codable {
     case edited
 }
 
+/// How many pasted texts Echo followed, and how many of them the user changed.
+struct EditCounts: Equatable {
+    var followed = 0
+    var changed = 0
+}
+
 struct TranscriptionHistory: Identifiable, Codable, Equatable {
     let id: UUID
     let timestamp: Date
@@ -148,10 +154,15 @@ extension TranscriptionHistory {
         )
     }
 
+    /// The text Echo inserted.
+    var pastedText: String {
+        postProcessedText ?? transcribedText
+    }
+
     /// The text the user ended up with: their edited version when Echo saw one, otherwise
     /// what was pasted.
     var keptText: String {
-        finalText ?? postProcessedText ?? transcribedText
+        finalText ?? pastedText
     }
 
     // Shared because these are read from view bodies for every row on every render, and

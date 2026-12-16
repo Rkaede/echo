@@ -7,7 +7,7 @@
 - **Assistant settings.** A new Assistant section in Settings holds everything below. Each feature is optional. Writing, drafts and agents use Claude through your OpenRouter key, or GPT OSS 120B with only a Groq key.
 - **Claude on an Anthropic key.** Add an Anthropic API key in Providers settings and the Assistant features call Claude on Anthropic directly instead of through OpenRouter, so the API credits in a Claude Max, Ultra or Team plan can pay for them. Speech-to-text and clean-up still use OpenRouter or Groq.
 - **Write for me.** Set a profile's Mode to Write for me, then say what you want written: "tell her Thursday works but push it to three". Echo reads the window you are in and writes the reply, spelling names the way they appear on screen. Add instructions per profile, such as a sign-off. With Write in my style on, Echo first learns how you write from your History.
-- **Echo learns from your edits.** After inserting text, Echo watches it for a few minutes and saves your corrected version in History, where you can see it beside the cleaned and raw text. This needs History on. Password fields are never read.
+- **Echo learns from your edits.** After inserting text, Echo watches it for a few minutes and saves your corrected version in History, where you can see it beside the cleaned and raw text. Corrections in Assistant settings lists every change with the changed words marked. This needs History on. Password fields are never read.
 - **Self-tuning clean-up prompts.** Turn on Learn from my corrections in a profile and, about once a day, Echo rewrites that profile's clean-up prompt from your edits, including the names and terms the transcript gets wrong. It replays recent dictations with both prompts and keeps the new one only if it makes fewer errors on dictations it was not written from. Tune Now runs it straight away and Undo puts the old prompt back.
 - **A writing model per profile.** A Write for me profile can use its own model. Until you pick one it follows the model in Assistant settings.
 - **Use what is on screen.** A profile can show the clean-up model the window you are dictating into, so names and technical terms come out spelt as they are there.
@@ -19,6 +19,7 @@
 
 ### Improvements
 
+- **Echo has left the App Sandbox,** which stopped it reading the text you corrected and the window you were in. The first time you open this version it copies your history, recordings, notes and settings to `~/Library/Application Support/io.littlecove.echo` and leaves the old copy where it was. macOS may ask for some permissions again.
 - **History is on for new installs,** with recordings saved for playback. If you already use Echo, your settings stay as they were. Turn either off in History settings.
 - **Profiles side by side.** Profiles are listed on the left with the selected one's settings on the right, like History. Changes save as you make them, so there is no Save button.
 - **A simpler main window.** Settings uses standard macOS tabs, and pages no longer repeat the name shown in the sidebar.
@@ -33,6 +34,7 @@
 
 ### Fixes
 
+- Notes are kept with your history. They used to be saved in a temporary folder, which macOS can empty.
 - Fixed a possible crash when Echo read and saved history, profiles or costs at the same moment.
 
 ## Echo 0.0.7

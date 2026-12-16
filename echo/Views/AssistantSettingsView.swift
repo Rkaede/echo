@@ -7,9 +7,12 @@ struct AssistantSettingsView: View {
   @ObservedObject private var settings = SettingsManager.shared
   @ObservedObject private var profilesService = ProfilesService.shared
   @ObservedObject private var style = WritingStyleService.shared
+  @ObservedObject private var historyManager = HistoryManager.shared
   @State private var shortcutError: String?
   @State private var copiedInstallCommand = false
   @State private var hasHandoffScript = AgentTools.hasHandoffScript
+  @State private var editCounts = EditCounts()
+  @State private var showsCorrections = false
 
   var onOpenHistorySettings: (() -> Void)?
 
@@ -49,7 +52,22 @@ struct AssistantSettingsView: View {
           }
         }
       }
+
+      SettingsActionRow(title: "Corrections", detail: correctionsStatus) {
+        Button("View…") { showsCorrections = true }
+          .disabled(editCounts.changed == 0)
+      }
     }
+    // Reads again when a row is saved, so an edit made in another app shows up here.
+    .task(id: historyManager.recentTranscriptions) {
+      editCounts = await historyManager.editCounts()
+    }
+    .sheet(isPresented: $showsCorrections) { CorrectionsView() }
+  }
+
+  private var correctionsStatus: String {
+    guard editCounts.followed > 0 else { return "None yet" }
+    return "You changed \(editCounts.changed) of \(editCounts.followed) inserted texts"
   }
 
   // MARK: - Writing

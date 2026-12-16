@@ -344,6 +344,38 @@ class HistoryRepository {
     }
   }
 
+  func transcription(id: UUID) async -> TranscriptionHistory? {
+    await rows(where: "id = ?", limit: 1) { statement in
+      sqlite3_bind_text(statement, 1, (id.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
+    }.first
+  }
+
+  /// Pasted texts the user went on to change, newest first.
+  func corrections(limit: Int) async -> [TranscriptionHistory] {
+    await rows(where: "edit_outcome = 'edited' AND final_text IS NOT NULL", limit: limit)
+  }
+
+  /// How many pasted texts Echo followed, and how many of them the user changed.
+  func editCounts() async -> EditCounts {
+    guard let conn = await DatabaseService.shared.connection(),
+      let db = conn.opaquePointer
+    else { return EditCounts() }
+    let countSQL = """
+          SELECT COUNT(*), COUNT(final_text) FROM transcription_history
+          WHERE did_fail = 0 AND edit_outcome IS NOT NULL;
+      """
+    var statement: OpaquePointer?
+    var counts = EditCounts()
+    if sqlite3_prepare_v2(db, countSQL, -1, &statement, nil) == SQLITE_OK,
+      sqlite3_step(statement) == SQLITE_ROW
+    {
+      counts.followed = Int(sqlite3_column_int(statement, 0))
+      counts.changed = Int(sqlite3_column_int(statement, 1))
+    }
+    sqlite3_finalize(statement)
+    return counts
+  }
+
   /// How many of a profile's watched dictations are newer than `since`.
   func observedDictationCount(profileID: String, since: Date) async -> Int {
     guard let conn = await DatabaseService.shared.connection(),

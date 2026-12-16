@@ -79,8 +79,7 @@ actor DatabaseService {
     }
 
     private func setupPathsAndMigrateIfNeeded() {
-        let appSupportPath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let echoDirectory = appSupportPath.appendingPathComponent("Echo")
+        let echoDirectory = DataFolder.url
 
         // Ensure directory exists
         do {

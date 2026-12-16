@@ -13,55 +13,25 @@ class AudioStorageManager: ObservableObject {
     
     /// Returns the default audio storage directory URL
     var defaultStorageDirectory: URL {
-        let appSupportPath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let echoDirectory = appSupportPath.appendingPathComponent("Echo")
-        return echoDirectory.appendingPathComponent(defaultStorageDirectoryName)
+        DataFolder.url.appendingPathComponent(defaultStorageDirectoryName)
     }
     
-    /// Returns the currently configured storage directory
-    /// - Note: For security-scoped bookmark URLs, caller must manage access with withSecurityScopedStorageAccess()
+    /// The folder the user chose, or the default when there is none or it has gone.
     func getCurrentStorageDirectory() -> URL {
-        let settingsManager = SettingsManager.shared
-
-        // Try to resolve security-scoped bookmark first (does not start accessing)
-        if let bookmarkURL = settingsManager.resolveAudioStorageDirectory() {
-            return bookmarkURL
+        let customPath = SettingsManager.shared.audioStoragePath
+        guard !customPath.isEmpty, FileManager.default.fileExists(atPath: customPath) else {
+            return defaultStorageDirectory
         }
-
-        // Fallback to path-based access (for existing installations or non-sandboxed)
-        if !settingsManager.audioStoragePath.isEmpty {
-            let customURL = URL(fileURLWithPath: settingsManager.audioStoragePath)
-            if FileManager.default.fileExists(atPath: customURL.path) {
-                return customURL
-            }
-        }
-
-        return defaultStorageDirectory
+        return URL(fileURLWithPath: customPath)
     }
 
-    /// Executes an operation with proper security-scoped access to the storage directory
-    /// - Parameter operation: The closure to execute with the storage directory URL
-    /// - Returns: The result of the operation
-    /// - Note: Automatically handles security-scoped resource access when using bookmark-based custom directory
-    private func withSecurityScopedStorageAccess<T>(_ operation: (URL) throws -> T) rethrows -> T {
-        let settingsManager = SettingsManager.shared
-
-        // If we have a security-scoped bookmark, use it with proper access management
-        if !settingsManager.audioStorageBookmark.isEmpty {
-            if let result = try settingsManager.withSecurityScopedAccess(operation) {
-                return result
-            }
-            // If bookmark access failed, fall through to default directory
-        }
-
-        // Otherwise, use the current directory (default or path-based) directly
-        let directory = getCurrentStorageDirectory()
-        return try operation(directory)
+    private func withStorageDirectory<T>(_ operation: (URL) throws -> T) rethrows -> T {
+        try operation(getCurrentStorageDirectory())
     }
-    
+
     /// Creates the storage directory if it doesn't exist
     private func ensureStorageDirectoryExists() throws {
-        try withSecurityScopedStorageAccess { storageDirectory in
+        try withStorageDirectory { storageDirectory in
             if !FileManager.default.fileExists(atPath: storageDirectory.path) {
                 try FileManager.default.createDirectory(
                     at: storageDirectory,
@@ -84,7 +54,7 @@ class AudioStorageManager: ObservableObject {
         do {
             try ensureStorageDirectoryExists()
 
-            return try withSecurityScopedStorageAccess { storageDirectory in
+            return try withStorageDirectory { storageDirectory in
                 let timestamp = Date().timeIntervalSince1970
                 let filename = "\(transcriptionId.uuidString)_\(Int(timestamp)).wav"
                 let permanentURL = storageDirectory.appendingPathComponent(filename)
@@ -108,7 +78,7 @@ class AudioStorageManager: ObservableObject {
     func getAudioFileURL(for relativePath: String) -> URL? {
         guard !relativePath.isEmpty else { return nil }
 
-        return withSecurityScopedStorageAccess { storageDirectory in
+        return withStorageDirectory { storageDirectory in
             let fullURL = storageDirectory.appendingPathComponent(relativePath)
 
             guard FileManager.default.fileExists(atPath: fullURL.path) else {
@@ -126,7 +96,7 @@ class AudioStorageManager: ObservableObject {
         guard !relativePath.isEmpty else { return }
 
         do {
-            try withSecurityScopedStorageAccess { storageDirectory in
+            try withStorageDirectory { storageDirectory in
                 let fileURL = storageDirectory.appendingPathComponent(relativePath)
 
                 if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -145,7 +115,7 @@ class AudioStorageManager: ObservableObject {
     /// - Returns: Total size in bytes
     func calculateStorageUsage() -> Int64 {
         do {
-            return try withSecurityScopedStorageAccess { storageDirectory in
+            return try withStorageDirectory { storageDirectory in
                 let contents = try FileManager.default.contentsOfDirectory(
                     at: storageDirectory,
                     includingPropertiesForKeys: [.fileSizeKey],
@@ -190,7 +160,7 @@ class AudioStorageManager: ObservableObject {
     /// Returns the number of audio files in storage
     func getAudioFileCount() -> Int {
         do {
-            return try withSecurityScopedStorageAccess { storageDirectory in
+            return try withStorageDirectory { storageDirectory in
                 let contents = try FileManager.default.contentsOfDirectory(
                     at: storageDirectory,
                     includingPropertiesForKeys: nil,
@@ -211,7 +181,7 @@ class AudioStorageManager: ObservableObject {
     /// - Parameter validPaths: Set of relative paths that should be kept
     func cleanupOrphanedAudioFiles(validPaths: Set<String>) {
         do {
-            try withSecurityScopedStorageAccess { storageDirectory in
+            try withStorageDirectory { storageDirectory in
                 let contents = try FileManager.default.contentsOfDirectory(
                     at: storageDirectory,
                     includingPropertiesForKeys: nil,
@@ -247,7 +217,7 @@ class AudioStorageManager: ObservableObject {
     /// Deletes all audio files in the storage directory
     func deleteAllAudioFiles() {
         do {
-            try withSecurityScopedStorageAccess { storageDirectory in
+            try withStorageDirectory { storageDirectory in
                 let contents = try FileManager.default.contentsOfDirectory(
                     at: storageDirectory,
                     includingPropertiesForKeys: nil,
@@ -280,7 +250,7 @@ class AudioStorageManager: ObservableObject {
         do {
             try ensureStorageDirectoryExists()
 
-            _ = withSecurityScopedStorageAccess { storageDirectory in
+            _ = withStorageDirectory { storageDirectory in
                 NSWorkspace.shared.open(storageDirectory)
             }
         } catch {
@@ -316,7 +286,7 @@ class AudioStorageManager: ObservableObject {
         return nil
     }
     
-    /// Sets a custom storage directory with proper security-scoped bookmark persistence
+    /// Sets a custom storage directory
     /// - Parameter url: The directory URL selected by the user
     /// - Returns: Validation error message if directory is invalid, nil if successful
     func setCustomStorageDirectory(_ url: URL) -> String? {
@@ -325,9 +295,7 @@ class AudioStorageManager: ObservableObject {
             return error
         }
         
-        // Set the directory with security-scoped bookmark
-        SettingsManager.shared.setAudioStorageDirectory(url)
-        
+        SettingsManager.shared.audioStoragePath = url.path
         print("AudioStorageManager: Set custom storage directory to \(url.path)")
         return nil
     }

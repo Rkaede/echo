@@ -58,8 +58,7 @@ xcodebuild -scheme Echo test
 
 ## Diagnostic Logs
 
-Use the in-app route first because sandboxed builds may place logs under the app
-container:
+Use the in-app route first:
 
 1. Open Echo (menu bar › Open Echo, or ⌘,) and go to Settings › General.
 2. Click **Open Logs Folder**.
@@ -73,15 +72,18 @@ Log files:
 
 Filesystem fallbacks:
 ```bash
-# Development sandbox build
-open "$HOME/Library/Containers/io.littlecove.echo.dev/Data/Library/Application Support/Echo/logs"
+# Development build
+open "$HOME/Library/Application Support/io.littlecove.echo.dev/logs"
 
-# Release sandbox build
+# Release build
+open "$HOME/Library/Application Support/io.littlecove.echo/logs"
+
+# Echo 0.0.7 and earlier, which ran in the sandbox
 open "$HOME/Library/Containers/io.littlecove.echo/Data/Library/Application Support/Echo/logs"
-
-# Unsandboxed/local fallback
-open "$HOME/Library/Application Support/Echo/logs"
 ```
+
+When learning from edits records nothing, look for `[EditObserver] Pasted text not followed` in
+the console log: it says why, never what the text was.
 
 When debugging audio/Bluetooth recording failures, ask the user to restart Echo, reproduce
 the failure once, then collect the newest `echo-console-YYYY-MM-DD.log`. Console capture is
@@ -219,6 +221,7 @@ The codebase follows MVVM pattern with clear separation:
    - `HistoryView.swift` - Transcription history browser with search and audio playback
    - `StatisticsView.swift` - The statistics on Home: tiles and activity (`.overview`), then under Details costs, dictation length, responsiveness, and speed and failure rates for transcription and clean-up models (`.details`)
    - `AssistantSettingsView.swift` - Settings › Assistant: learning from edits, writing, drafts and agents (Screen Recording is in Settings › Permissions)
+   - `CorrectionsView.swift` - The sheet behind Settings › Assistant › Corrections: each text the user changed after Echo inserted it, opening its History row
    - `ProfileAssistantSections.swift` - Rows the profile editor shares: the transcription model and live fallback, the writing model and instructions, prompt tuning, and the ElevenLabs tidy toggle
    - `DraftPanel.swift` - The floating draft above the recording pill; it never takes focus
    - `NoteWindowController.swift` - Shows an exported note (`note.html`) in a WKWebView window; the page's delete and undo buttons message Echo through the `note` handler
@@ -248,6 +251,7 @@ The codebase follows MVVM pattern with clear separation:
    - `ProfilesRepository.swift` - Profile data persistence
    - `DefaultProfilesProvider.swift` - Built-in profile templates
    - `PostProcessing.swift` - LLM post-processing pipeline
+   - `SandboxMove.swift` - Moves files and preferences out of the old sandbox container, once
    - `NotesModeService.swift` - Notes mode: collects transcriptions and screenshots, then exports the note and opens it in `NoteWindowController`
    - `NoteHTMLBuilder.swift` - Renders a note as `note.html` and `note.md`; editing controls only appear when the page finds Echo's `note` message handler
    - `NoteDocument.swift` - An open note: deleting or restoring an entry rewrites its files, then refreshes the cleaned-up text and title
@@ -264,6 +268,7 @@ The codebase follows MVVM pattern with clear separation:
    - `ProfileRouter.swift` - `DictationRoute.decide` (notes, draft steer, agent, compose or dictate) and picking a profile from the screen
    - `AccessibilityReader.swift` / `ScreenContextService.swift` - Read the focused window through Accessibility, with an on-device OCR fallback when Screen Recording is already granted
    - `EditObserver.swift` / `EditExtraction.swift` - Watch pasted text for a few minutes and save the user's corrected version to its History row
+   - `WordDiff.swift` - The changed words between two texts, for the Corrections list
    - `TextScoring.swift` - Word-level edit distance, tokenised like the benchmark's `fmt_wer`
    - `PromptTuner.swift` - `PromptTuning` (pure rules), `PromptTuner` and `TuningScheduler`: rewrite a clean-up prompt from corrections and keep it only if it scores better on held-out dictations
    - `ComposeService.swift` - `ComposePrompt` and the requests for "Write for me" profiles and drafts
@@ -424,7 +429,12 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
   live transcription)
 - **UserDefaults**: Non-sensitive preferences (selected model, onboarding status, profile settings)
 - **SQLite Database**: Transcription history via `DatabaseService` and `HistoryManager`
-  - Storage location: Application Support directory (inside the app's sandbox container)
+  - Storage location: `DataFolder.url`, `~/Library/Application Support/<bundle id>/`, which also
+    holds recordings, notes, failed recordings, the writing style and logs. Development and
+    release builds have one each
+  - Echo 0.0.7 and earlier ran in the App Sandbox. `SandboxMove` copies the container's files and
+    preferences over on the first launch, before anything else runs, and leaves the container as it
+    was. `.moved-from-sandbox` in the data folder marks it as done
   - The repositories are separate actors sharing one connection, so it is opened with
     `SQLITE_OPEN_FULLMUTEX`
   - `transcription_history` keeps the raw transcript (`transcribed_text`) and, from schema v8,
@@ -457,7 +467,8 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
   - Full-text search capabilities
   - Audio file references for playback
 - **Temporary files**: Audio recordings managed by `TempFileManager`
-  - Storage location: `/tmp/echo/` directory
+  - Storage location: `echo/` in the user's temporary folder. macOS empties it after a few days, so
+    nothing the user keeps belongs there
   - Immediate cleanup after transcription success/failure
   - Periodic maintenance every 30 minutes removes files >1 hour old
   - Startup cleanup removes orphaned files from previous app sessions
@@ -467,22 +478,12 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
   - Referenced by database for playback functionality
 
 ### Entitlements
-- **Development** (`echo.entitlements`): Sandboxed for development with debugging enabled
-  - `com.apple.security.app-sandbox` - App sandbox enabled
-  - `com.apple.security.device.microphone` - Microphone access
-  - `com.apple.security.device.audio-input` - Legacy audio input (backward compatibility)
-  - `com.apple.security.network.client` - API requests
-  - `com.apple.security.accessibility` - Accessibility for pasting
-  - `com.apple.security.get-task-allow` - Debugging enabled
-  - Sparkle framework mach lookup exceptions for updates
-- **Release** (`echoRelease.entitlements`): Production sandbox configuration
-  - `com.apple.security.app-sandbox` - App Store sandbox
-  - `com.apple.security.device.microphone` - Microphone access
-  - `com.apple.security.device.audio-input` - Legacy audio input (backward compatibility)
-  - `com.apple.security.network.client` - API requests
-  - `com.apple.security.accessibility` - Accessibility for pasting
-  - `com.apple.security.get-task-allow` - Debugging disabled for release
-  - Sparkle framework mach lookup exceptions for updates
+Echo is not sandboxed. The sandbox blocks reading other apps through Accessibility, which learning
+from edits and reading the screen both need. It is distributed with a Developer ID and notarized, so
+the hardened runtime still applies.
+- **Both builds**: `com.apple.security.device.audio-input` - Microphone access
+- **Development** (`echo.entitlements`): `com.apple.security.get-task-allow` on, for debugging
+- **Release** (`echoRelease.entitlements`): `com.apple.security.get-task-allow` off
 
 ### Required Permissions
 1. **Microphone**: Audio recording (requested on first use)
@@ -554,8 +555,8 @@ Package resolution stored in `Package.resolved`.
 ### To add an agent tool:
 1. Add its definition and handler in `AgentTools.swift` (`definitions(webSearch:)`, `run(_:)` and
    `describe(_:)`)
-2. Keep it inside the sandbox, and limit anything that changes state to what the user set up or
-   asked for by voice. Addresses go through `AgentURLPolicy`
+2. Echo is not sandboxed, so a tool can do whatever the user can. Never give one file or shell
+   access, and limit anything that changes state to what the user set up or asked for by voice. Addresses go through `AgentURLPolicy`
 3. Mention it in Settings › Assistant if the user must turn it on or configure it
 
 ### To change what routes a dictation:

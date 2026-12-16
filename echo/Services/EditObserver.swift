@@ -7,7 +7,8 @@ import Foundation
 ///
 /// Only the pasted text is followed and only its final form is kept, in the dictation's own
 /// History row. Password fields are never read. When the field cannot be read (some apps
-/// expose nothing through Accessibility) the dictation is simply left unmarked.
+/// expose nothing through Accessibility) the dictation is left unmarked and the reason is
+/// logged.
 @MainActor
 final class EditObserver {
   static let shared = EditObserver()
@@ -30,19 +31,28 @@ final class EditObserver {
   /// running is ended first and its result saved: only the latest paste is followed.
   func observe(historyID: UUID, pasted: String, pid: pid_t, after save: Task<Bool, Never>) {
     stop()
-    guard AccessibilityReader.isAllowed,
-      !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else { return }
+    guard !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    guard AccessibilityReader.isAllowed else {
+      logNotWatched(.notAllowed)
+      return
+    }
     task = Task { [weak self] in
       guard let self else { return }
-      let result = await Self.watch(pasted: pasted, pid: pid)
-      guard let result else { return }
-      log(
-        "Pasted text was \(result.outcome.rawValue) after \(Int(result.watched)) s",
-        category: self.loggerCategory, level: .info)
-      self.historyManager.saveEditOutcome(
-        id: historyID, outcome: result.outcome, finalText: result.finalText, after: save)
+      switch await Self.watch(pasted: pasted, pid: pid) {
+      case .failure(let reason):
+        self.logNotWatched(reason)
+      case .success(let seen):
+        log(
+          "Pasted text was \(seen.outcome.rawValue) after \(Int(seen.watched)) s",
+          category: self.loggerCategory, level: .info)
+        self.historyManager.saveEditOutcome(
+          id: historyID, outcome: seen.outcome, finalText: seen.finalText, after: save)
+      }
     }
+  }
+
+  private func logNotWatched(_ reason: NotWatched) {
+    log("Pasted text not followed: \(reason.rawValue)", category: loggerCategory, level: .info)
   }
 
   /// Ends the current watch, keeping what it has seen so far. Called when a new recording
@@ -54,31 +64,39 @@ final class EditObserver {
 
   // MARK: - Watching
 
-  private struct Result {
+  private struct Seen {
     let outcome: EditOutcome
     let finalText: String?
     let watched: TimeInterval
   }
 
+  /// Why there is nothing to say about a paste. Logged, so never put any of the text in here.
+  private enum NotWatched: String, Error {
+    case notAllowed = "Accessibility permission is off"
+    case noField = "the app reports no focused field"
+    case secureField = "the field is a password field"
+    case noValue = "the app does not share the field's text"
+    case notFound = "the pasted text is not in the field"
+    case tooShort = "the next dictation started too soon"
+  }
+
+  private typealias Located = (element: AXUIElement, anchor: EditExtraction.Anchor)
+
   /// Follows the pasted text until it stops changing, the field goes away, or time runs out.
-  /// Nil when the text could never be found in the field.
-  private static func watch(pasted: String, pid: pid_t) async -> Result? {
+  private static func watch(pasted: String, pid: pid_t) async -> Result<Seen, NotWatched> {
     try? await Task.sleep(nanoseconds: settleNanoseconds)
 
     // The app may take a moment to insert the text, so look twice before giving up.
-    var located: (element: AXUIElement, anchor: EditExtraction.Anchor)?
-    for attempt in 0..<2 {
-      if attempt > 0 { try? await Task.sleep(nanoseconds: settleNanoseconds) }
-      located = await read { () -> (AXUIElement, EditExtraction.Anchor)? in
-        guard let field = AccessibilityReader.focusedField(pid: pid), !field.isSecure,
-          let value = field.value,
-          let anchor = EditExtraction.anchor(pasted: pasted, in: value, cursor: field.cursor)
-        else { return nil }
-        return (field.element, anchor)
-      }
-      if located != nil { break }
+    var search = await read { locate(pasted, pid: pid) }
+    if case .failure = search {
+      try? await Task.sleep(nanoseconds: settleNanoseconds)
+      search = await read { locate(pasted, pid: pid) }
     }
-    guard let located else { return nil }
+    let located: Located
+    switch search {
+    case .success(let found): located = found
+    case .failure(let reason): return .failure(reason)
+    }
 
     let started = Date()
     var latest: (outcome: EditOutcome, finalText: String?) = (.unedited, nil)
@@ -112,12 +130,25 @@ final class EditObserver {
     }
 
     let watched = Date().timeIntervalSince(started)
-    if latest.outcome == .unedited, watched < minimumWatch { return nil }
-    return Result(outcome: latest.outcome, finalText: latest.finalText, watched: watched)
+    if latest.outcome == .unedited, watched < minimumWatch { return .failure(.tooShort) }
+    return .success(
+      Seen(outcome: latest.outcome, finalText: latest.finalText, watched: watched))
+  }
+
+  /// Finds the pasted text in the app's focused field.
+  private nonisolated static func locate(
+    _ pasted: String, pid: pid_t
+  ) -> Result<Located, NotWatched> {
+    guard let field = AccessibilityReader.focusedField(pid: pid) else { return .failure(.noField) }
+    guard !field.isSecure else { return .failure(.secureField) }
+    guard let value = field.value else { return .failure(.noValue) }
+    guard let anchor = EditExtraction.anchor(pasted: pasted, in: value, cursor: field.cursor)
+    else { return .failure(.notFound) }
+    return .success((field.element, anchor))
   }
 
   /// Runs an Accessibility read off the main thread: each call waits on the other app.
-  private static func read<T>(_ work: @escaping () -> T?) async -> T? {
+  private static func read<T>(_ work: @escaping () -> T) async -> T {
     await Task.detached(priority: .utility) { work() }.value
   }
 }

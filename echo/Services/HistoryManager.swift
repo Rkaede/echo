@@ -117,6 +117,18 @@ class HistoryManager: ObservableObject {
     await repository.observedDictationCount(profileID: profileID, since: since)
   }
 
+  func transcription(id: UUID) async -> TranscriptionHistory? {
+    await repository.transcription(id: id)
+  }
+
+  func corrections(limit: Int) async -> [TranscriptionHistory] {
+    await repository.corrections(limit: limit)
+  }
+
+  func editCounts() async -> EditCounts {
+    await repository.editCounts()
+  }
+
   func writingSamples(limit: Int) async -> [TranscriptionHistory] {
     await repository.writingSamples(limit: limit)
   }

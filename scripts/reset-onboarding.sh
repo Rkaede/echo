@@ -65,9 +65,8 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-CONTAINER="$HOME/Library/Containers/$BUNDLE_ID/Data"
-PREFS_PLIST="$CONTAINER/Library/Preferences/$BUNDLE_ID.plist"
-DATA_DIR="$CONTAINER/Library/Application Support/Echo"
+PREFS_PLIST="$HOME/Library/Preferences/$BUNDLE_ID.plist"
+DATA_DIR="$HOME/Library/Application Support/$BUNDLE_ID"
 DB_PATH="$DATA_DIR/echo.sqlite"
 FAILED_DIR="$DATA_DIR/failed-recordings"
 KEYCHAIN_SERVICE="com.echo.app"
@@ -83,7 +82,9 @@ run() {
   fi
 }
 
-[[ -d "$CONTAINER" ]] || fail "No data for $BUNDLE_ID at $CONTAINER. Has it been run yet?"
+# Echo writes this file once it has moved its data out of the old sandbox container. Without it the
+# next launch would copy the old preferences back.
+[[ -f "$DATA_DIR/.moved-from-sandbox" ]] || fail "No data for $BUNDLE_ID at $DATA_DIR. Open this version of Echo once first."
 
 history_count="?"
 if [[ -f "$DB_PATH" ]]; then

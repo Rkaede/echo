@@ -107,8 +107,10 @@ enum AgentURLPolicy {
 
 /// The tools a spoken task can use, and what each one is allowed to do.
 ///
-/// Everything here stays inside Echo's sandbox. Tools that change something (open a page,
-/// run a Shortcut, paste) are limited to what the user set up or asked for by voice.
+/// Echo is not sandboxed, so these handlers are the only limit on an agent. None reads files, and
+/// the only command one can run is the hand-off script the user installed. Tools that change
+/// something (open a page, run a Shortcut, paste) are limited to what the user set up or asked for
+/// by voice.
 @MainActor
 struct AgentTools {
   /// The app the user was in when they spoke, for `paste_text`.
