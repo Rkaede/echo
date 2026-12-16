@@ -245,7 +245,7 @@ final class AgentService {
     if !tools.isEmpty { body["tools"] = tools }
     if let toolChoice { body["tool_choice"] = toolChoice }
     if let container { body["container"] = container }
-    return try await client.chat(model: model, apiKey: apiKey, body: body, timeout: 180)
+    return try await client.chat(model: model, apiKey: apiKey, body: body, purpose: .agent, timeout: 180)
   }
 
   private func finish(_ id: UUID, status: AgentTask.Status, result: String) {

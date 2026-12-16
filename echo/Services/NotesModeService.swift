@@ -57,7 +57,7 @@ final class NotesModeService: ObservableObject {
     captureScreenshot: @escaping (URL, ScreenAnnotation?) async -> Bool,
     processText: @escaping @MainActor (String, String, String) async throws -> String = {
       try await PostProcessingService.shared.processText(
-        $0, promptTemplate: $1, postProcessingModel: $2
+        $0, promptTemplate: $1, postProcessingModel: $2, purpose: .notes
       )
     },
     postProcessingModel: @escaping @MainActor () -> String = {

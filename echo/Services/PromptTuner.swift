@@ -310,7 +310,7 @@ final class PromptTuner: ObservableObject {
           "messages": PromptTuning.messages(prompt: profile.postProcessingPrompt, train: train),
           "max_tokens": 6_000,
         ],
-        timeout: 180)
+        purpose: .tuning, timeout: 180)
       switch PromptTuning.candidate(
         from: reply.jsonObject(), original: profile.postProcessingPrompt)
       {
@@ -418,10 +418,10 @@ final class PromptTuner: ObservableObject {
           do {
             async let old = postProcessor.processText(
               example.raw, promptTemplate: prompts.old, postProcessingModel: model,
-              context: example.context)
+              context: example.context, purpose: .tuning)
             async let new = postProcessor.processText(
               example.raw, promptTemplate: prompts.new, postProcessingModel: model,
-              context: example.context)
+              context: example.context, purpose: .tuning)
             return Replay(example: example, old: try await old, new: try await new)
           } catch {
             return nil

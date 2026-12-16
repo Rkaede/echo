@@ -120,7 +120,8 @@ final class ComposeService {
       messages: [
         ["role": "user", "content": ComposePrompt.instructionMessage(instruction, context: context)]
       ],
-      appName: context?.appName, extraInstructions: extraInstructions, model: model)
+      appName: context?.appName, extraInstructions: extraInstructions, model: model,
+      purpose: .compose)
     guard let written else { throw AssistantError.emptyReply }
     return written
   }
@@ -130,7 +131,7 @@ final class ComposeService {
   func draft(context: ScreenContext) async throws -> Written? {
     try await request(
       messages: [["role": "user", "content": ComposePrompt.draftMessage(context: context)]],
-      appName: context.appName, extraInstructions: "")
+      appName: context.appName, extraInstructions: "", purpose: .draft)
   }
 
   /// Rewrites a draft the way the user asked.
@@ -141,13 +142,14 @@ final class ComposeService {
         ["role": "assistant", "content": draft],
         ["role": "user", "content": ComposePrompt.revisionMessage(steer)],
       ],
-      appName: context.appName, extraInstructions: "")
+      appName: context.appName, extraInstructions: "", purpose: .draft)
     guard let written else { throw AssistantError.emptyReply }
     return written
   }
 
   private func request(
-    messages: [[String: String]], appName: String?, extraInstructions: String, model: String = ""
+    messages: [[String: String]], appName: String?, extraInstructions: String, model: String = "",
+    purpose: CostPurpose
   ) async throws -> Written? {
     guard let (model, apiKey) = settings.assistantModel(model.isEmpty ? settings.writingModel : model)
     else {
@@ -164,7 +166,7 @@ final class ComposeService {
         "messages": [["role": "system", "content": system]] + messages,
         "max_tokens": 2_000,
       ],
-      timeout: 45)
+      purpose: purpose, timeout: 45)
     return ComposePrompt.cleaned(reply.content).map { Written(text: $0, model: model.value) }
   }
 }

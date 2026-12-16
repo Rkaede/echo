@@ -486,6 +486,12 @@ class HistoryRepository {
     }
 
     sqlite3_finalize(statement)
+    // The money was still spent, so its cost stays in the totals without the link.
+    if success {
+      sqlite3_exec(
+        db, "UPDATE api_costs SET history_id = NULL WHERE history_id = '\(id.uuidString)';", nil, nil,
+        nil)
+    }
     return success
   }
 
@@ -497,7 +503,7 @@ class HistoryRepository {
       return false
     }
 
-    let deleteSQL = "DELETE FROM transcription_history;"
+    let deleteSQL = "DELETE FROM transcription_history; DELETE FROM api_costs;"
     return sqlite3_exec(db, deleteSQL, nil, nil, nil) == SQLITE_OK
   }
 

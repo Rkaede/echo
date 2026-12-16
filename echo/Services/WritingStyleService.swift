@@ -82,7 +82,8 @@ final class WritingStyleService: ObservableObject {
         body: [
           "messages": Self.messages(samples: samples),
           "max_tokens": 1_500,
-        ])
+        ],
+        purpose: .style)
       let card = reply.content.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !card.isEmpty else { throw AssistantError.emptyReply }
       let style = Style(card: card, updatedAt: Date(), sampleCount: samples.count)

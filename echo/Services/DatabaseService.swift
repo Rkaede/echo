@@ -589,6 +589,73 @@ actor DatabaseService {
             setUserVersion(version)
             print("DatabaseService: Migrated to schema v12 (writing model)")
         }
+
+        if version < 13 {
+            // v13: What each request cost, in US dollars, one row per request. No text is kept.
+            // `source` says whether the provider reported it, or Echo worked it out from the usage
+            // and list price, or estimated it later. Dictations already in History are estimated
+            // here, so costs do not start from zero.
+            let createCosts = """
+            CREATE TABLE IF NOT EXISTS api_costs (
+              id INTEGER PRIMARY KEY,
+              timestamp REAL NOT NULL,
+              history_id TEXT,
+              purpose TEXT NOT NULL,
+              provider TEXT NOT NULL,
+              model TEXT NOT NULL,
+              cost REAL NOT NULL,
+              source TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_api_costs_timestamp ON api_costs(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_api_costs_history ON api_costs(history_id);
+            """
+            if sqlite3_exec(db, createCosts, nil, nil, nil) == SQLITE_OK {
+                estimateEarlierCosts()
+
+                version = 13
+                setUserVersion(version)
+                print("DatabaseService: Migrated to schema v13 (costs)")
+            } else {
+                print("DatabaseService: Failed to create the costs table: \(String(cString: sqlite3_errmsg(db)))")
+            }
+        }
+    }
+
+    /// Fills `api_costs` from the dictations already in History. Failed ones are left out: they
+    /// were probably not charged for.
+    private func estimateEarlierCosts() {
+        let selectSQL = """
+        SELECT id, timestamp, kind, duration, model_used, LENGTH(transcribed_text),
+               post_processing_model, LENGTH(post_processed_text)
+        FROM transcription_history WHERE did_fail = 0;
+        """
+        _ = inTransaction { db in
+            var costs: [APICost] = []
+            var select: OpaquePointer?
+            if sqlite3_prepare_v2(db, selectSQL, -1, &select, nil) == SQLITE_OK {
+                func text(_ index: Int32) -> String? {
+                    sqlite3_column_text(select, index).map { String(cString: $0) }
+                }
+                while sqlite3_step(select) == SQLITE_ROW {
+                    guard let id = text(0).flatMap(UUID.init(uuidString:)) else { continue }
+                    let estimate = CostEstimate(
+                        historyID: id,
+                        timestamp: Date(timeIntervalSince1970: sqlite3_column_double(select, 1)),
+                        kind: text(2).flatMap(HistoryKind.init(rawValue:)) ?? .dictation,
+                        duration: sqlite3_column_double(select, 3),
+                        transcriptionModel: text(4) ?? "",
+                        transcriptCharacters: Int(sqlite3_column_int(select, 5)),
+                        cleanupModel: text(6),
+                        cleanedCharacters: sqlite3_column_type(select, 7) == SQLITE_NULL
+                            ? nil : Int(sqlite3_column_int(select, 7)))
+                    costs += estimate.costs
+                }
+            }
+            sqlite3_finalize(select)
+            // A run that stopped before the version was saved must not be counted twice.
+            sqlite3_exec(db, "DELETE FROM api_costs;", nil, nil, nil)
+            CostRepository.insert(costs, into: db)
+        }
     }
 
     private func columnNames(of table: String) -> Set<String> {

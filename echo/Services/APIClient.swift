@@ -3,7 +3,7 @@ import Foundation
 /// Client for the OpenAI-compatible endpoints on Groq and OpenRouter, and for Anthropic's
 /// Messages API (assistant models only).
 class APIClient {
-  static let shared = APIClient()
+  static let shared = APIClient(recordCost: CostRepository.record)
 
   /// One session for Echo's lifetime, so repeated requests can reuse a warm connection
   /// (DNS, TCP and TLS already done). Reuse is opportunistic: macOS or the server may close an
@@ -13,8 +13,15 @@ class APIClient {
 
   private let loggerCategory = "APIClient"
 
-  init(session: URLSession = APIClient.makeSession()) {
+  /// Told what each successful request cost. Only the shared client has one, so a client made
+  /// for a test leaves the database alone.
+  private let recordCost: ((APICost) -> Void)?
+
+  init(
+    session: URLSession = APIClient.makeSession(), recordCost: ((APICost) -> Void)? = nil
+  ) {
     self.session = session
+    self.recordCost = recordCost
   }
 
   static func makeSession() -> URLSession {
@@ -85,6 +92,14 @@ class APIClient {
       throw APIError.httpError(statusCode: httpResponse.statusCode, message: errorMessage)
     }
 
+    // 16 kHz, 16-bit mono.
+    if let cost = APICost.transcription(
+      reply: data, provider: provider, model: model,
+      audioSeconds: Double(audioData.count) / Double(ScribeProtocol.bytesPerSecond))
+    {
+      recordCost?(cost)
+    }
+
     let result = try JSONDecoder().decode(TranscriptionResult.self, from: data)
 
     // The legacy fields keep their meaning for history: sending the request, receiving the
@@ -103,7 +118,8 @@ class APIClient {
     apiKey: String,
     model: String,
     provider: APIProvider = .groq,
-    requestOptions: [String: Any] = [:]
+    requestOptions: [String: Any] = [:],
+    purpose: CostPurpose
   ) async throws -> String {
     var request = URLRequest(url: provider.chatURL)
     request.httpMethod = "POST"
@@ -127,6 +143,10 @@ class APIClient {
       throw APIError.httpError(statusCode: httpResponse.statusCode, message: errorMessage)
     }
 
+    // Before the reply is read: one that was cut off has been paid for all the same.
+    if let cost = APICost.chat(reply: data, purpose: purpose, provider: provider, model: model) {
+      recordCost?(cost)
+    }
     return try Self.chatContent(from: data)
   }
 
@@ -137,6 +157,7 @@ class APIClient {
     model: AssistantModelOption,
     apiKey: String,
     body: [String: Any],
+    purpose: CostPurpose,
     timeout: TimeInterval = 120
   ) async throws -> ChatReply {
     let isAnthropic = model.provider == .anthropic
@@ -172,6 +193,11 @@ class APIClient {
         (isAnthropic ? AnthropicMessages.errorMessage(from: data) : nil)
         ?? String(data: data, encoding: .utf8) ?? "Unknown error"
       throw APIError.httpError(statusCode: httpResponse.statusCode, message: errorMessage)
+    }
+    if let cost = APICost.chat(
+      reply: data, purpose: purpose, provider: model.provider, model: model.apiModel)
+    {
+      recordCost?(cost)
     }
     return isAnthropic ? try AnthropicMessages.reply(from: data) : try ChatReply(responseBody: data)
   }

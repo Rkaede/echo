@@ -49,6 +49,8 @@ final class DraftSession: ObservableObject {
   private let soundManager = SoundManager.shared
   private let loggerCategory = "DraftSession"
 
+  /// The History row the draft gets if it is accepted, so its cost is counted there.
+  private var draftID = UUID()
   private var target: NSRunningApplication?
   private var context: ScreenContext?
   private var model = ""
@@ -106,7 +108,9 @@ final class DraftSession: ObservableObject {
       phase = .revising
       closeTask?.cancel()
       do {
-        let written = try await compose.revise(draft: text, steer: change, context: context)
+        let written = try await APICost.$currentHistoryID.withValue(draftID) {
+          try await compose.revise(draft: text, steer: change, context: context)
+        }
         // Dismissed while the model was working.
         guard phase == .revising else { return .dismissed }
         text = written.text
@@ -134,6 +138,7 @@ final class DraftSession: ObservableObject {
       return
     }
     target = app
+    draftID = UUID()
     steers = []
     text = ""
     phase = .drafting
@@ -149,7 +154,9 @@ final class DraftSession: ObservableObject {
       }
       self.context = context
       do {
-        let written = try await self.compose.draft(context: context)
+        let written = try await APICost.$currentHistoryID.withValue(self.draftID) {
+          try await self.compose.draft(context: context)
+        }
         guard !Task.isCancelled, self.phase == .drafting else { return }
         guard let written else {
           self.show(notice: "Nothing to reply to")
@@ -201,6 +208,7 @@ final class DraftSession: ObservableObject {
   private func record(draft: String, appName: String?, pid: pid_t) {
     guard settings.enableHistory else { return }
     let entry = TranscriptionHistory(
+      id: draftID,
       transcribedText: steers.joined(separator: "\n"),
       duration: 0,
       modelUsed: "",

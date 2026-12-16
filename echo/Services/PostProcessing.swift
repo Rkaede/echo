@@ -173,7 +173,7 @@ class PostProcessingService {
     @MainActor
     func processText(
         _ text: String, promptTemplate: String, postProcessingModel: String,
-        context: String? = nil
+        context: String? = nil, purpose: CostPurpose
     ) async throws -> String {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PostProcessingError.emptyText
@@ -197,7 +197,8 @@ class PostProcessingService {
                 provider: option.provider,
                 requestOptions: option.requestOptions.merging(
                     ["max_tokens": PostProcessingPrompt.maxTokens(for: section)]
-                ) { _, sized in sized }
+                ) { _, sized in sized },
+                purpose: purpose
             )
             guard !processedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw PostProcessingError.emptyResponse

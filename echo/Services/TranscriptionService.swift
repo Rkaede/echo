@@ -352,17 +352,20 @@ class TranscriptionService: ObservableObject {
 
     transcriptionTask?.cancel()
     transcriptionTask = Task { [audioFileURL, recordingDuration, activeApp, token] in
-      await self.runTranscriptionPipeline(
-        audioFileURL: audioFileURL,
-        recordingDuration: recordingDuration,
-        activeApp: activeApp,
-        targetProcessIdentifier: targetProcessIdentifier,
-        contextTask: contextTask,
-        token: token,
-        retrying: retrying,
-        liveSession: liveSession,
-        latency: latency
-      )
+      // The token is also the History row's id, so what each request costs lands on the row.
+      await APICost.$currentHistoryID.withValue(token) {
+        await self.runTranscriptionPipeline(
+          audioFileURL: audioFileURL,
+          recordingDuration: recordingDuration,
+          activeApp: activeApp,
+          targetProcessIdentifier: targetProcessIdentifier,
+          contextTask: contextTask,
+          token: token,
+          retrying: retrying,
+          liveSession: liveSession,
+          latency: latency
+        )
+      }
     }
 
     let result = await transcriptionTask?.value ?? .success(())
@@ -470,7 +473,8 @@ class TranscriptionService: ObservableObject {
 
     let session = LiveTranscriptionSession(
       config: config, recordingURL: url, recordingID: latency.sessionID,
-      transport: URLSessionRealtimeTransport(request: config.request(apiKey: apiKey)))
+      transport: URLSessionRealtimeTransport(request: config.request(apiKey: apiKey)),
+      recordCost: CostRepository.record)
     liveSession = session
     Task { await session.start() }
     log(
@@ -840,8 +844,7 @@ class TranscriptionService: ObservableObject {
       {
         log("Preparing to save transcription to history", category: loggerCategory, level: .debug)
 
-        // Generate ID for this history entry
-        let historyEntryId = UUID()
+        let historyEntryId = token
 
         // Save audio file if enabled and we have the recording file
         var audioFileReference: String? = nil
@@ -974,7 +977,7 @@ class TranscriptionService: ObservableObject {
           do {
             let processed = try await postProcessor.processText(
               transcribedText, promptTemplate: profile.postProcessingPrompt,
-              postProcessingModel: ppModel, context: contextBlock)
+              postProcessingModel: ppModel, context: contextBlock, purpose: .cleanup)
             if shouldContinue(stage: "post-processing") {
               finalText = processed
               appState.transcriptionText = processed
@@ -1071,7 +1074,7 @@ class TranscriptionService: ObservableObject {
       let transcriptionError = TranscriptionError.transcriptionFailed(error)
       // Statistics counts failures per model. The row has no text, so History leaves it out.
       if settingsManager.enableHistory {
-        let failedID = UUID()
+        let failedID = token
         historySave = (failedID, historyManager.saveTranscription(
           TranscriptionHistory(
             id: failedID,

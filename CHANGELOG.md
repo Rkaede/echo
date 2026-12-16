@@ -22,6 +22,7 @@
 - **History is on for new installs,** with recordings saved for playback. If you already use Echo, your settings stay as they were. Turn either off in History settings.
 - **Check an API key.** Each key in Providers settings has a small tick beside it that asks the provider whether the key works.
 - **Screen Recording is in Permissions.** It has moved out of Assistant settings and sits with the other permissions, marked optional.
+- **Costs.** Home shows what Echo has spent, and Details breaks it down by week, by use and by model. History shows the cost of each dictation. OpenRouter reports its charges; for the other providers Echo uses their list prices. Dictations you already have are estimated from their length.
 - **Shortcut suggestions.** A profile without a shortcut offers a few free ones based on its name, or you can record your own. Echo tells you straight away when a shortcut is already used by Echo, and warns when macOS uses it too.
 - **Responsiveness in Statistics.** Echo now times each dictation from the shortcut: how long until the mic is ready, and from stopping to the text appearing, including the stages the old figures missed (stopping the mic, picking the profile, failed clean-up and inserting the text). Statistics shows the typical and slow waits with how many dictations they are based on. Older dictations are not included.
 - **Less fixed waiting.** Stopping a recording and inserting text each skipped a fixed 0.1 s pause. Both are gone, with the same protections kept. Requests also reuse warm connections where macOS keeps them open.

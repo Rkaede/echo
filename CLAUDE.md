@@ -196,6 +196,8 @@ The codebase follows MVVM pattern with clear separation:
    - `TranscriptionHistory.swift` - SQLite-backed history storage models
    - `ChatCompletionModels.swift` - LLM post-processing API models
    - `DictationStatistics.swift` - `StatisticsSummary`, which works out everything Home and its statistics show from history rows
+   - `APICost.swift` - What each request cost and why (`CostPurpose`), the price tables (`SpeechPrice`, `TokenPrice`), and `CostEstimate` for dictations from before costs were recorded
+   - `CostSummary.swift` - The cost figures Home and its statistics show
    - `ProfileSummary.swift` - The line under each profile in the Profiles list, and what the editor's closed Advanced settings lists
    - `ScreenContext.swift` - What was on screen in the app being dictated into, and how it is laid out for a prompt
    - `AssistantModelOption.swift` - Models for writing, agents and prompt tuning (Claude on Anthropic or through OpenRouter, GPT OSS 120B on Groq), and which provider each is reached through (`routes`)
@@ -209,12 +211,12 @@ The codebase follows MVVM pattern with clear separation:
 3. **Views/** - SwiftUI interfaces
    - `OverlayView.swift` - Floating status window (300x60 with padding for animations)
    - `MainWindowView.swift` - The main window (menu bar › Open Echo, ⌘,): a sidebar with Home, Profiles and History, and Settings pinned at the bottom. `MainWindowModel.shared` holds the page, the Settings tab and the profile being edited, so other code can open a page (`show`, `showSettings`, `showHistory(selecting:)`). Also the shared page pieces (`PageHeader`, `mainCard`, `MainPageLayout`)
-   - `HomeView.swift` - Home: stat tiles, dictations per day or week, the three latest dictations, and the rest of the statistics under Details
+   - `HomeView.swift` - Home: stat tiles (with the cost), dictations per day or week, the three latest dictations, and the rest of the statistics under Details
    - `SettingsView.swift` - The Settings page's sections (General, Providers, Shortcuts, Sound, History, Permissions, About), shown behind pills in the main window, and shared helpers such as `SettingsCaption`
    - `ProfilesView.swift` - The Profiles page: one row per profile (context menu for set default, duplicate, enable and delete), and the editor that replaces the list while a profile is edited, with Advanced settings closed by default
    - `OnboardingView.swift` - First-time setup flow for permissions and API key
    - `HistoryView.swift` - Transcription history browser with search and audio playback
-   - `StatisticsView.swift` - The statistics on Home: tiles and activity (`.overview`), then under Details dictation length, responsiveness, and speed and failure rates for transcription and clean-up models (`.details`)
+   - `StatisticsView.swift` - The statistics on Home: tiles and activity (`.overview`), then under Details costs, dictation length, responsiveness, and speed and failure rates for transcription and clean-up models (`.details`)
    - `AssistantSettingsView.swift` - Settings › Assistant: learning from edits, writing, drafts and agents (Screen Recording is in Settings › Permissions)
    - `ProfileAssistantSections.swift` - Rows the profile editor shares: the transcription model and live fallback, the writing model and instructions, prompt tuning, and the ElevenLabs tidy toggle
    - `DraftPanel.swift` - The floating draft above the recording pill; it never takes focus
@@ -240,6 +242,7 @@ The codebase follows MVVM pattern with clear separation:
    - `LaunchAtLogin.swift` - macOS launch at login functionality
    - `DatabaseService.swift` - SQLite database management for history
    - `HistoryManager.swift` - Transcription history operations and queries
+   - `CostRepository.swift` - Stores and reads `api_costs`
    - `ProfilesService.swift` - Profile management and switching
    - `ProfilesRepository.swift` - Profile data persistence
    - `DefaultProfilesProvider.swift` - Built-in profile templates
@@ -440,6 +443,11 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
     which clean-up statistics, prompt tuning and `CleanupReviewPrompt` leave out
   - Schema v12 adds `writing_model` to `profiles`: the model a "Write for me" profile writes with
     (`AssistantModelOption.value`), empty to follow Settings › Assistant
+  - Schema v13 adds `api_costs`: one row per successful request with its time, History row (if
+    any), purpose, provider, model, cost in US dollars and `source` (`reported` by OpenRouter,
+    `calculated` from usage and list price, or `estimated` by the migration for older rows). No
+    text is kept. Rows are written only while History is on; deleting a History row unlinks its
+    costs, and Delete Everything removes them all
   - Full-text search capabilities
   - Audio file references for playback
 - **Temporary files**: Audio recordings managed by `TempFileManager`
@@ -499,6 +507,13 @@ Package resolution stored in `Package.resolved`.
 2. Modify `ChatCompletionModels.swift` for new API models
 3. Update profile configuration in `Profile.swift` for new settings
 4. Add UI controls in `ProfilesView.swift`
+
+### To add a model or change a price:
+1. Every model needs a price: transcription models in `TranscriptionModels.swift` (`costPerHour`),
+   chat models in `TokenPrice.of` (`APICost.swift`). `APICostXCTests` fails for one without
+2. Each call to `APIClient.chat`, `postProcessText` or `processText` names its `CostPurpose`. The
+   shared client records the cost as soon as the provider answers, before the reply is read.
+   `APICost.currentHistoryID` (a task local) links it to the History row being made
 
 ### To change API provider:
 1. Add a case to `APIProvider` and update `APIClient.swift`

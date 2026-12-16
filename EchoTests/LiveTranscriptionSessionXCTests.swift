@@ -117,7 +117,7 @@ final class LiveTranscriptionSessionXCTests: XCTestCase {
 
   private func makeSession(
     _ transport: MockRealtimeTransport, limits: LiveTranscriptionSession.Limits? = nil,
-    editing: Bool = false
+    editing: Bool = false, recordCost: (@Sendable (APICost) -> Void)? = nil
   ) -> LiveTranscriptionSession {
     var fast = LiveTranscriptionSession.Limits()
     fast.pumpInterval = 0.01
@@ -126,7 +126,8 @@ final class LiveTranscriptionSessionXCTests: XCTestCase {
     fast.editGrace = 0.2
     return LiveTranscriptionSession(
       config: LiveTranscriptionConfig(model: .scribeV3Live, route: .elevenLabs, nativeEditing: editing),
-      recordingURL: recording, recordingID: UUID(), transport: transport, limits: limits ?? fast)
+      recordingURL: recording, recordingID: UUID(), transport: transport, limits: limits ?? fast,
+      recordCost: recordCost)
   }
 
   private func waitUntil(
@@ -270,6 +271,22 @@ final class LiveTranscriptionSessionXCTests: XCTestCase {
     XCTAssertFalse(transport.sentMessages.contains(where: MockRealtimeTransport.isCommit))
   }
 
+  func testAudioSentBeforeCancellingIsCostedOnce() async throws {
+    let costs = CostLog()
+    let transport = MockRealtimeTransport()
+    let session = makeSession(transport, editing: true) { costs.add($0) }
+    await session.start()
+    transport.push(MockRealtimeTransport.started)
+    try append(SyntheticWAV.samples(16_000))
+    await waitUntil { transport.sentAudio.audio.count == 32_000 }
+    await session.cancel()
+    await session.cancel()
+    _ = await session.finish()
+
+    XCTAssertEqual(costs.all.map(\.purpose), [.transcription, .cleanup])
+    XCTAssertEqual(costs.all.first?.cost ?? 0, 0.22 / 3_600, accuracy: 1e-12)
+  }
+
   func testAnAutomaticCommitJustBeforeStopStillWaitsForTheFinalSegment() async throws {
     let transport = MockRealtimeTransport()
     // The server's own commit of the first 30+ s arrives right after Echo's final commit,
@@ -326,4 +343,13 @@ final class LiveTranscriptionSessionXCTests: XCTestCase {
     let result = await session.finish()
     XCTAssertEqual(result, .failure(.connectionLost))
   }
+}
+
+/// Costs reported from the session's actor.
+private final class CostLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var costs: [APICost] = []
+
+  var all: [APICost] { lock.withLock { costs } }
+  func add(_ cost: APICost) { lock.withLock { costs.append(cost) } }
 }

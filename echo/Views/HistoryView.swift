@@ -13,6 +13,7 @@ struct HistoryView: View {
   @State private var searchResults: [TranscriptionHistory] = []
   @State private var isSearching = false
   @State private var textVersion: TextVersion = .pasted
+  @State private var costs: [APICost] = []
 
   /// Which text the detail pane shows for a row that has more than one. The choice stays as
   /// you move between rows, so several can be compared the same way.
@@ -454,7 +455,24 @@ struct HistoryView: View {
           Text(String(format: "%.2fs", transcription.totalTranscriptionTime))
         }
       }
+
+      if !costs.isEmpty {
+        GridRow {
+          Text("Cost:")
+            .foregroundColor(.secondary)
+          Text(costLabel)
+        }
+      }
     }
+    // Clean-up is paid for after the row appears, so its cost arrives with its text.
+    .task(id: "\(transcription.id)-\(transcription.postProcessingModel ?? "")") {
+      costs = await CostRepository.shared.costs(historyID: transcription.id)
+    }
+  }
+
+  private var costLabel: String {
+    let total = StatisticsFormat.cost(costs.reduce(0) { $0 + $1.cost })
+    return costs.contains { $0.source == .estimated } ? "\(total) (estimate)" : total
   }
 
   /// The chosen version when the row has it, otherwise the nearest one it does have.

@@ -167,6 +167,7 @@ struct StatisticsSummary: Equatable {
   let transcriptionTrouble: [ModelTrouble]
   let cleanupTrouble: [ModelTrouble]
   let responsiveness: Responsiveness
+  let costs: CostSummary
 
   var isEmpty: Bool { dictations == 0 && transcriptionTrouble.isEmpty }
 
@@ -177,15 +178,6 @@ struct StatisticsSummary: Equatable {
 
   var wordsPerDictation: Int { dictations > 0 ? Int((Double(words) / Double(dictations)).rounded()) : 0 }
 
-  /// Dictations in the range that recorded whether they failed (schema v9 on), failed or not.
-  var trackedDictations: Int { transcriptionTrouble.reduce(0) { $0 + $1.count } }
-  var failedDictations: Int { transcriptionTrouble.reduce(0) { $0 + $1.failed } }
-
-  /// Share of the tracked dictations whose transcription failed, 0 to 1; `nil` with none tracked.
-  var failureRate: Double? {
-    trackedDictations > 0 ? Double(failedDictations) / Double(trackedDictations) : nil
-  }
-
   /// Change in dictations against the period before, as a fraction; `nil` with nothing to compare.
   var dictationChange: Double? {
     guard let previousDictations, previousDictations > 0 else { return nil }
@@ -193,16 +185,18 @@ struct StatisticsSummary: Equatable {
   }
 
   static func make(
-    rows: [DictationStat], range: StatisticsRange, now: Date = Date(),
+    rows: [DictationStat], costs: [APICost] = [], range: StatisticsRange, now: Date = Date(),
     calendar: Calendar = .current
   ) -> StatisticsSummary {
     let today = calendar.startOfDay(for: now)
     var current = rows
+    var currentCosts = costs
     var previous: [DictationStat]?
     if let days = range.days {
       let start = calendar.date(byAdding: .day, value: -(days - 1), to: today) ?? today
       let previousStart = calendar.date(byAdding: .day, value: -days, to: start) ?? start
       current = rows.filter { $0.timestamp >= start }
+      currentCosts = costs.filter { $0.timestamp >= start }
       previous = rows.filter { $0.timestamp >= previousStart && $0.timestamp < start }
     }
     let succeeded = current.filter { !$0.didFail }
@@ -301,7 +295,10 @@ struct StatisticsSummary: Equatable {
         succeeded.filter { !$0.cleanupFailed }, model: { $0.cleanupModel }, time: { $0.cleanupTime }),
       transcriptionTrouble: transcriptionTrouble,
       cleanupTrouble: cleanupTrouble,
-      responsiveness: makeResponsiveness(current))
+      responsiveness: makeResponsiveness(current),
+      costs: CostSummary.make(
+        costs: currentCosts, dictations: succeeded.count, columns: activity.map(\.start),
+        isWeekly: weekly))
   }
 
   static func latencyFigure(_ label: String, _ values: [Double]) -> LatencyFigure? {

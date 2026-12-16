@@ -130,6 +130,11 @@ class HistoryManager: ObservableObject {
     await repository.getDictationStats(since: since)
   }
 
+  /// What every request cost; see `CostRepository`.
+  func costs(since: Date? = nil) async -> [APICost] {
+    await CostRepository.shared.costs(since: since)
+  }
+
   func searchWithSnippets(query: String, limit: Int = 100) async -> [(TranscriptionHistory, String)]
   {
     let result = await repository.searchWithSnippets(query: query, limit: limit)

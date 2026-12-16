@@ -79,7 +79,7 @@ enum ProfileRouter {
       let reply = try await APIClient.shared.postProcessText(
         messages: messages(candidates: candidates, context: context),
         apiKey: settings.apiKey(for: option.provider), model: option.apiModel,
-        provider: option.provider, requestOptions: option.requestOptions)
+        provider: option.provider, requestOptions: option.requestOptions, purpose: .routing)
       return choice(from: reply, among: candidates)?.id
     } catch {
       log("Could not pick a profile: \(error)", category: "ProfileRouter", level: .warning)

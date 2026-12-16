@@ -104,6 +104,8 @@ actor LiveTranscriptionSession {
   private let tailer: RecordingFileTailer
   private let limits: Limits
   private let clock: @Sendable () -> TimeInterval
+  /// Told what the audio sent cost, once, when the session ends.
+  private let recordCost: (@Sendable (APICost) -> Void)?
 
   private let startedAt: TimeInterval
   private var socketReadyAt: TimeInterval?
@@ -127,7 +129,8 @@ actor LiveTranscriptionSession {
   init(
     config: LiveTranscriptionConfig, recordingURL: URL, recordingID: UUID,
     transport: RealtimeTransport, limits: Limits = Limits(),
-    clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    recordCost: (@Sendable (APICost) -> Void)? = nil
   ) {
     self.config = config
     self.recordingID = recordingID
@@ -135,6 +138,7 @@ actor LiveTranscriptionSession {
     self.tailer = RecordingFileTailer(url: recordingURL)
     self.limits = limits
     self.clock = clock
+    self.recordCost = recordCost
     self.startedAt = clock()
   }
 
@@ -240,6 +244,12 @@ actor LiveTranscriptionSession {
     connectTimer?.cancel()
     transport.close()
     resumeWaiters()
+    // Audio that was sent is charged for, whether or not its text was used. A session ends
+    // once: `fail` and `finish` both stop at the first.
+    if let recordCost {
+      let seconds = Double(sentBytes) / Double(ScribeProtocol.bytesPerSecond)
+      APICost.live(config, seconds: seconds).forEach(recordCost)
+    }
   }
 
   private func fail(_ reason: Failure) {

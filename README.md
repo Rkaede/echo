@@ -57,7 +57,7 @@ Optional, and set up in **Settings › Assistant**. These use Claude through you
 - **Audio controls** — set a preferred and fallback microphone, tune how long the audio engine stays warm between recordings, and get automatic updates via Sparkle.
 
 ### History & Synthesized Sounds
-- **Local history** — SQLite history with full-text search, a switch between cleaned and raw transcripts, per-dictation metadata, and optional saved audio playback.
+- **Local history** — SQLite history with full-text search, a switch between cleaned and raw transcripts, per-dictation metadata including cost, and optional saved audio playback.
 - **Synthesized cues** — twelve recording cues across four styles (*Default*, *Mechanical*, *Bubble*, *Press*) synthesized natively with [Cuelume](https://github.com/danielwh2/cuelume).
 
 ## Getting Started
@@ -138,7 +138,7 @@ Both presets run through OpenRouter out of the box and can be customized per pro
 **What Echo does locally:**
 - Stores your OpenRouter, Groq and Anthropic API keys in the **macOS Keychain** (never in plain text).
 - Writes temporary WAV recordings to `/tmp/echo/` and deletes them after processing. If transcription fails, Echo keeps up to the three most recent failed recordings in Application Support so you can retry them from the menu bar.
-- Saves **History** by default: raw and cleaned transcripts go into a local SQLite database, and recordings are kept beside it. Turn either off, or delete what is stored, in Settings › History. If you used Echo before History was on by default, your setting stays as it was. Using **Copy Instructions** gives the coding agent you paste it into the path to that local database.
+- Saves **History** by default: raw and cleaned transcripts go into a local SQLite database, and recordings are kept beside it. What each request cost is stored there too, without its text. Turn either off, or delete what is stored, in Settings › History. If you used Echo before History was on by default, your setting stays as it was. Using **Copy Instructions** gives the coding agent you paste it into the path to that local database.
 - Uses **Accessibility** for global shortcuts and simulating `⌘V` to insert text into the active app, and **Screen Recording** for Notes Mode screenshots.
 
 **What the Assistant features add:**

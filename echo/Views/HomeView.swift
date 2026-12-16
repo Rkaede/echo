@@ -43,8 +43,10 @@ struct HomeView: View {
     // A new dictation changes the count, which reloads the figures.
     .task(id: "\(range.rawValue)-\(historyManager.totalCount)") {
       let now = Date()
-      let rows = await historyManager.dictationStats(since: range.fetchStart(now: now))
-      summary = StatisticsSummary.make(rows: rows, range: range, now: now)
+      let since = range.fetchStart(now: now)
+      let rows = await historyManager.dictationStats(since: since)
+      let costs = await historyManager.costs(since: since)
+      summary = StatisticsSummary.make(rows: rows, costs: costs, range: range, now: now)
     }
   }
 
@@ -115,7 +117,7 @@ struct HomeView: View {
     HStack(spacing: 16) {
       VStack(alignment: .leading, spacing: 2) {
         Text("More statistics").fontWeight(.medium)
-        Text("Dictation length, responsiveness, and each model's speed and failures")
+        Text("Costs, dictation length, responsiveness, and each model's speed and failures")
           .font(.caption)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)

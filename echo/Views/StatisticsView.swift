@@ -22,6 +22,7 @@ struct StatisticsView: View {
   let part: Part
   @ObservedObject private var settings = SettingsManager.shared
   @State private var lengthUnit: LengthUnit = .words
+  @State private var hoveredCostDate: Date?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -33,6 +34,7 @@ struct StatisticsView: View {
           tiles(summary)
           activitySection(summary)
         case .details:
+          if summary.costs.requests > 0 { costSections(summary.costs) }
           lengthSection(summary)
           if !summary.responsiveness.isEmpty {
             responsivenessSection(summary.responsiveness)
@@ -96,10 +98,12 @@ struct StatisticsView: View {
       if let stopToPaste = summary.responsiveness.stopToPaste?.median {
         tile("Stop to text", StatisticsFormat.seconds(stopToPaste), "typical")
       }
-      if let failureRate = summary.failureRate {
+      if summary.costs.requests > 0 {
         tile(
-          "Failed", StatisticsFormat.percent(failureRate),
-          "\(summary.failedDictations.formatted()) of \(summary.trackedDictations.formatted()) dictations")
+          "Cost", StatisticsFormat.cost(summary.costs.total),
+          summary.costs.perThousandDictations.map {
+            "\(StatisticsFormat.cost($0)) per 1,000 dictations"
+          } ?? "in US dollars")
       }
     }
     // Every card as tall as the tallest.
@@ -201,6 +205,130 @@ struct StatisticsView: View {
         let longest = words ? summary.longestWords : summary.longestSeconds
         Text("Most common: \(common.label.lowercased()) \(unit). Longest: \(longest.formatted()) \(unit).")
           .font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  // MARK: - Costs
+
+  @ViewBuilder
+  private func costSections(_ costs: CostSummary) -> some View {
+    costsOverTime(costs)
+    costTable(
+      "Cost by use", column: "Use", lines: costs.byPurpose, color: { $0.group.color },
+      name: { StatisticsModelName(label: $0.label, provider: nil) },
+      detail:
+        "In US dollars. OpenRouter reports what it charged. For the others Echo multiplies what was used by their list price, so free tiers and plan credits are not taken off."
+        + (costs.includesEstimates
+          ? " Dictations from before this version are estimated from their length, without any writing or agents."
+          : ""))
+    costTable(
+      "Cost by model", column: "Model", lines: costs.byModel, color: { _ in Color.accentColor },
+      name: StatisticsModelName.cost, detail: nil)
+  }
+
+  private func costsOverTime(_ costs: CostSummary) -> some View {
+    let unit: Calendar.Component = costs.isWeekly ? .weekOfYear : .day
+    return StatisticsSection(costs.isWeekly ? "Cost per week" : "Cost per day") {
+      HStack(spacing: 14) {
+        ForEach(costs.groups) { group in
+          StatisticsLegendItem(group.label) { swatch(group.color) }
+        }
+      }
+    } content: {
+      Chart {
+        ForEach(costs.buckets) { bucket in
+          BarMark(
+            x: .value("Date", bucket.start, unit: unit),
+            y: .value("Cost", bucket.cost),
+            width: .ratio(0.8)
+          )
+          .foregroundStyle(bucket.group.color)
+          .opacity(hoveredColumn(costs).map { $0 == bucket.start } ?? true ? 1 : 0.4)
+          .accessibilityLabel(
+            "\(bucket.start.formatted(.dateTime.day().month(.wide))), \(bucket.group.label)")
+          .accessibilityValue(StatisticsFormat.cost(bucket.cost))
+        }
+      }
+      .chartXScale(domain: costDomain(costs, unit: unit))
+      .chartXSelection(value: $hoveredCostDate)
+      .chartXAxis {
+        AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+          AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+        }
+      }
+      .chartYAxis {
+        AxisMarks(values: .automatic(desiredCount: 3)) { value in
+          AxisGridLine()
+          AxisValueLabel { Text(StatisticsFormat.cost(value.as(Double.self) ?? 0)) }
+        }
+      }
+      .frame(height: 150)
+      // One line whatever the pointer is over, so nothing below moves.
+      Text(costReadout(costs)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    }
+  }
+
+  /// Every column, so a range with little spending still lines up with the activity chart.
+  private func costDomain(_ costs: CostSummary, unit: Calendar.Component) -> ClosedRange<Date> {
+    let first = costs.columns.first ?? Date()
+    let last = costs.columns.last ?? first
+    return first...(Calendar.current.date(byAdding: unit, value: 1, to: last) ?? last)
+  }
+
+  private func hoveredColumn(_ costs: CostSummary) -> Date? {
+    hoveredCostDate.flatMap { date in costs.columns.last { $0 <= date } }
+  }
+
+  /// The column under the pointer, or the dearest one.
+  private func costReadout(_ costs: CostSummary) -> String {
+    let totals = Dictionary(grouping: costs.buckets, by: \.start)
+      .mapValues { $0.reduce(0) { $0 + $1.cost } }
+    func title(_ start: Date) -> String {
+      (costs.isWeekly ? "week of " : "") + start.formatted(.dateTime.day().month(.abbreviated))
+    }
+    if let column = hoveredColumn(costs) {
+      let parts = costs.buckets.filter { $0.start == column }
+        .map { "\($0.group.label.lowercased()) \(StatisticsFormat.cost($0.cost))" }
+      let total = "\(title(column)): \(StatisticsFormat.cost(totals[column] ?? 0))"
+      let readout = parts.isEmpty ? total : "\(total) (\(parts.joined(separator: ", ")))"
+      return readout.prefix(1).uppercased() + readout.dropFirst()
+    }
+    guard let dearest = totals.max(by: { $0.value < $1.value }) else { return "" }
+    return "Highest: \(title(dearest.key)), \(StatisticsFormat.cost(dearest.value))."
+  }
+
+  private func costTable<Key: Hashable>(
+    _ title: String, column: String, lines: [CostSummary.Line<Key>],
+    color: @escaping (Key) -> Color, name: @escaping (Key) -> StatisticsModelName, detail: String?
+  ) -> some View {
+    let scale = StatisticsFormat.niceCeiling(lines.map(\.cost).max() ?? 0)
+    return StatisticsSection(title) {
+      EmptyView()
+    } content: {
+      VStack(alignment: .leading, spacing: 0) {
+        tableHeader(
+          column, scaleEnd: StatisticsFormat.cost(scale), figures: ["Cost", "Per 1,000", "Requests"])
+        ForEach(lines, id: \.key) { line in
+          Divider()
+          StatisticsRow(
+            name: modelName(name(line.key), earlyEstimate: false),
+            bar: StatisticsBar(value: line.cost, scale: scale, color: color(line.key)),
+            figures: [
+              StatisticsFormat.cost(line.cost), StatisticsFormat.cost(line.perThousand),
+              line.requests.formatted(),
+            ],
+            dimmedFrom: 1
+          )
+          .padding(.vertical, 7)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(name(line.key).label)
+          .accessibilityValue("\(StatisticsFormat.cost(line.cost)), \(line.requests) requests")
+        }
+        if let detail {
+          Divider()
+          footnote(detail)
+        }
       }
     }
   }
@@ -431,9 +559,9 @@ struct StatisticsView: View {
   }
 
   /// Column titles, with the two ends of the bar scale over the bars.
-  private func tableHeader(scaleEnd: String, figures: [String]) -> some View {
+  private func tableHeader(_ column: String = "Model", scaleEnd: String, figures: [String]) -> some View {
     StatisticsRow(
-      name: Text("Model"),
+      name: Text(column),
       bar: HStack {
         Text("0")
         Spacer()
@@ -566,6 +694,44 @@ private struct StatisticsRangeBar: View {
   }
 }
 
+private struct StatisticsBar: View {
+  let value: Double
+  let scale: Double
+  let color: Color
+
+  var body: some View {
+    GeometryReader { geometry in
+      UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
+        .fill(color)
+        .frame(width: max(2, geometry.size.width * min(1, value / scale)))
+    }
+    .frame(height: 10)
+  }
+}
+
+extension CostGroup {
+  /// Told apart under colour blindness in this order, in both appearances.
+  fileprivate var color: Color {
+    switch self {
+    case .transcription: return Self.color(light: 0x257DE0, dark: 0x338CED)
+    case .cleanup: return Self.color(light: 0xF47230, dark: 0xE76624)
+    case .writing: return Self.color(light: 0x00B894, dark: 0x00A888)
+    case .agents: return Self.color(light: 0xF2A600, dark: 0xD28E05)
+    case .other: return Color(nsColor: .systemGray)
+    }
+  }
+
+  private static func color(light: Int, dark: Int) -> Color {
+    Color(
+      nsColor: NSColor(name: nil) { appearance in
+        let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        return NSColor(
+          srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+          blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+      })
+  }
+}
+
 /// Fallbacks then failures, end to end, as shares of a model's dictations.
 private struct StatisticsTroubleBar: View {
   let fellBack: Double
@@ -600,6 +766,16 @@ enum StatisticsFormat {
 
   static func axisSeconds(_ value: Double) -> String {
     "\(value.formatted(.number.precision(.fractionLength(0...2)))) s"
+  }
+
+  /// US dollars: cents from ten cents up, two significant digits below, where most single
+  /// dictations are.
+  static func cost(_ dollars: Double) -> String {
+    if dollars == 0 { return "$0" }
+    if dollars < 0.0001 { return "<$0.0001" }
+    if dollars >= 100 { return "$" + dollars.formatted(.number.precision(.fractionLength(0))) }
+    if dollars >= 0.095 { return "$" + dollars.formatted(.number.precision(.fractionLength(2))) }
+    return "$" + dollars.formatted(.number.precision(.significantDigits(1...2)))
   }
 
   /// A rate from 0 to 1 as a percentage with one decimal: "3.4%".
