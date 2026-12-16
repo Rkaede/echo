@@ -383,10 +383,7 @@ struct HistoryView: View {
         deleteTranscription(transcription)
       }
     }
-    .frame(height: MainPageLayout.headerHeight)
-    .padding(.horizontal, Self.detailInset)
-    .padding(.top, MainPageLayout.headerTop)
-    .padding(.bottom, MainPageLayout.headerBottom)
+    .pageHeaderRow(inset: Self.detailInset)
   }
 
   private func metadataGrid(for transcription: TranscriptionHistory) -> some View {

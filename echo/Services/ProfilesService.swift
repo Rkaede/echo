@@ -87,8 +87,9 @@ class ProfilesService: ObservableObject {
     }
 
     /// Saves a new profile with every setting the editor can change. `id` and the dates
-    /// are replaced, so a copy of an existing profile can be passed in.
-    func create(from template: Profile) async throws {
+    /// are replaced, so a copy of an existing profile can be passed in. Returns the new `id`.
+    @discardableResult
+    func create(from template: Profile) async throws -> String {
         let now = Date()
         var profile = Profile(
             id: UUID().uuidString,
@@ -116,6 +117,7 @@ class ProfilesService: ObservableObject {
         try validate(profile: profile, ignoreId: nil)
         _ = try await repo.create(profile)
         await load()
+        return profile.id
     }
 
     func update(profile: Profile) async throws {

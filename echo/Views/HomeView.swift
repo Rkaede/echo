@@ -11,10 +11,14 @@ struct HomeView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      PageHeader(
-        model.showsStatisticsDetails ? "Statistics" : "Home",
-        onBack: model.showsStatisticsDetails ? { model.showsStatisticsDetails = false } : nil
-      ) {
+      HStack(spacing: 10) {
+        if model.showsStatisticsDetails {
+          RoundIconButton(systemImage: "chevron.left", label: "Back") {
+            model.showsStatisticsDetails = false
+          }
+          Text("Statistics").font(.title3.weight(.semibold))
+        }
+        Spacer(minLength: 12)
         Picker("Date range", selection: $range) {
           ForEach(StatisticsRange.allCases) { Text($0.label).tag($0) }
         }
@@ -22,6 +26,7 @@ struct HomeView: View {
         .labelsHidden()
         .fixedSize()
       }
+      .pageHeaderRow()
 
       if let summary {
         if model.showsStatisticsDetails {

@@ -52,32 +52,40 @@ final class ProfileSummaryXCTests: XCTestCase {
       "distil-whisper-large-v3-en · \(PostProcessingModelOption.recommendedOption!.label)")
   }
 
+  func testRowLeadsWithWhatSetsTheProfileApart() {
+    XCTAssertEqual(
+      ProfileSummary.row(for: profile(isDefault: true)),
+      "Default · Whisper Large V3 Turbo · no clean-up")
+    XCTAssertEqual(
+      ProfileSummary.row(for: profile(enabled: false)),
+      "Disabled · Whisper Large V3 Turbo · no clean-up")
+  }
+
+  func testNewProfilesGetTheFirstFreeTitle() {
+    let taken = ["Coding", "Coding Copy", "coding copy 2", "Coding Copy 4"]
+    XCTAssertEqual(ProfileSummary.freeTitle("New Profile", taken: taken), "New Profile")
+    XCTAssertEqual(ProfileSummary.freeTitle("Coding Copy", taken: taken), "Coding Copy 3")
+  }
+
   // MARK: - Advanced fold
 
   func testAdvancedListsOnlyWhatTheFoldShows() {
     XCTAssertEqual(
-      ProfileSummary.advancedItems(
-        for: profile(cleanup: true, screen: true, tune: true), isNewDraft: false),
+      ProfileSummary.advancedItems(for: profile(cleanup: true, screen: true, tune: true)),
       ["reads the screen", "learning"])
-    // Both depend on clean-up, and learning on a saved profile.
+    // Both depend on clean-up.
     XCTAssertEqual(
-      ProfileSummary.advancedItems(for: profile(screen: true, tune: true), isNewDraft: false), [])
+      ProfileSummary.advancedItems(for: profile(screen: true, tune: true)), [])
     XCTAssertEqual(
-      ProfileSummary.advancedItems(
-        for: profile(mode: .compose, cleanup: true, screen: true), isNewDraft: false), [])
-    XCTAssertEqual(
-      ProfileSummary.advancedItems(
-        for: profile(cleanup: true, screen: true, tune: true), isNewDraft: true),
-      ["reads the screen"])
+      ProfileSummary.advancedItems(for: profile(mode: .compose, cleanup: true, screen: true)), [])
   }
 
   func testAdvancedNamesTidyingDefaultAndDisabled() {
     XCTAssertEqual(
       ProfileSummary.advancedItems(
-        for: profile(live: "elevenlabs:scribe_v2_realtime:edit", isDefault: true),
-        isNewDraft: false),
+        for: profile(live: "elevenlabs:scribe_v2_realtime:edit", isDefault: true)),
       ["ElevenLabs tidy", "default"])
     XCTAssertEqual(
-      ProfileSummary.advancedItems(for: profile(enabled: false), isNewDraft: false), ["disabled"])
+      ProfileSummary.advancedItems(for: profile(enabled: false)), ["disabled"])
   }
 }

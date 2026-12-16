@@ -219,7 +219,7 @@ struct ProfileTuningRows: View {
   private var isRunning: Bool { tuner.runningProfileIDs.contains(profile.id) }
   private var latest: PromptTuningRun? { runs.first }
 
-  /// Tuning reads and rewrites the saved prompt, so edits still in the editor come first.
+  /// Tuning reads and rewrites the saved prompt, so one that could not be saved comes first.
   private var hasUnsavedPrompt: Bool {
     profilesService.profiles.first { $0.id == profile.id }?.postProcessingPrompt
       != profile.postProcessingPrompt
@@ -264,8 +264,7 @@ struct ProfileTuningRows: View {
         }
       }
       .buttonStyle(.bordered)
-      .disabled(isRunning || hasUnsavedPrompt)
-      .help(hasUnsavedPrompt ? "Save your changes to the prompt first" : "")
+      .disabled(isRunning)
     }
 
     if let errorMessage {
@@ -327,11 +326,12 @@ struct ProfileTuningRows: View {
   private func tuneNow() {
     errorMessage = nil
     Task {
-      guard let run = await tuner.tune(profileID: profile.id) else { return }
-      // The saved prompt changed underneath the editor. Show it, or Save would undo it.
-      if run.outcome == .applied, let prompt = run.newPrompt {
-        profile.postProcessingPrompt = prompt
+      await ProfileEditing.shared.save()
+      guard !hasUnsavedPrompt else {
+        errorMessage = "This prompt could not be saved, so there is nothing to tune yet."
+        return
       }
+      _ = await tuner.tune(profileID: profile.id)
     }
   }
 
@@ -339,8 +339,8 @@ struct ProfileTuningRows: View {
     errorMessage = nil
     Task {
       do {
+        await ProfileEditing.shared.save()
         try await tuner.revert(run)
-        profile.postProcessingPrompt = run.oldPrompt
       } catch {
         errorMessage = error.localizedDescription
       }

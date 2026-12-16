@@ -20,6 +20,8 @@
 ### Improvements
 
 - **History is on for new installs,** with recordings saved for playback. If you already use Echo, your settings stay as they were. Turn either off in History settings.
+- **Profiles side by side.** Profiles are listed on the left with the selected one's settings on the right, like History. Changes save as you make them, so there is no Save button.
+- **A simpler main window.** Settings uses standard macOS tabs, and pages no longer repeat the name shown in the sidebar.
 - **Check an API key.** Each key in Providers settings has a small tick beside it that asks the provider whether the key works.
 - **Screen Recording is in Permissions.** It has moved out of Assistant settings and sits with the other permissions, marked optional.
 - **Costs.** Home shows what Echo has spent, and Details breaks it down by week, by use and by model. History shows the cost of each dictation. OpenRouter reports its charges; for the other providers Echo uses their list prices. Dictations you already have are estimated from their length.
@@ -28,6 +30,10 @@
 - **Less fixed waiting.** Stopping a recording and inserting text each skipped a fixed 0.1 s pause. Both are gone, with the same protections kept. Requests also reuse warm connections where macOS keeps them open.
 - **History shows what Echo wrote and what you changed.** Rows from Write for me profiles and drafts list the written text, with a switch to what you said. A row whose text you edited afterwards gains an Edited version.
 - **Improve Prompt with an Agent uses your edits.** The copied instructions now point the coding agent at your corrected text, and leave out rows Echo wrote.
+
+### Fixes
+
+- Fixed a possible crash when Echo read and saved history, profiles or costs at the same moment.
 
 ## Echo 0.0.7
 

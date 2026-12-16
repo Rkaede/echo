@@ -1,38 +1,33 @@
 import AppKit
 import SwiftUI
 
-/// Profiles: one row per profile, and the editor for the one being changed.
+/// Profiles: a list on the left, and the settings of the one picked on the right, like History.
+/// Changes are saved as they are made.
 struct ProfilesView: View {
-  @ObservedObject private var model = MainWindowModel.shared
+  @ObservedObject private var editing = ProfileEditing.shared
   @ObservedObject private var service = ProfilesService.shared
+  @State private var showsAdvanced = false
   @State private var errorMessage: String?
   @State private var isResettingProfiles = false
   @State private var isShowingResetConfirmation = false
   @State private var profilePendingDeletion: Profile?
 
+  /// From the list column's edges to its buttons and rows, as in History.
+  private static let listInset: CGFloat = 10
+
   var body: some View {
-    Group {
-      if let draft = model.draft {
-        ProfileDetailView(
-          profile: draftBinding(fallback: draft.profile),
-          showsAdvanced: Binding(
-            get: { model.draft?.showsAdvanced ?? false },
-            set: { model.draft?.showsAdvanced = $0 }),
-          isNewDraft: draft.isNew,
-          onBack: { model.draft = nil },
-          onSave: saveDraft,
-          onDuplicate: {
-            duplicateProfile(draft.profile)
-            model.draft = nil
-          },
-          onDelete: {
-            deleteProfile(draft.profile)
-            model.draft = nil
-          }
-        )
-      } else {
-        list
-      }
+    HSplitView {
+      // Split view panes are inset for the window's hidden title bar again, so each has to
+      // ignore it for the columns to reach the top.
+      listColumn
+        .ignoresSafeArea()
+        .frame(minWidth: 230, idealWidth: 270, maxWidth: 270, maxHeight: .infinity)
+        .background(MainPageLayout.pageBackground)
+
+      detailColumn
+        .ignoresSafeArea()
+        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+        .background(MainPageLayout.pageBackground)
     }
     .task {
       // Ensure we have the latest data when this view appears
@@ -45,31 +40,6 @@ struct ProfilesView: View {
         get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
     ) {
       Button("OK") {}
-    }
-  }
-
-  // MARK: - List
-
-  private var list: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      PageHeader("Profiles") {
-        HStack(spacing: 8) {
-          moreMenu
-          RoundIconButton(systemImage: "plus", label: "New Profile", action: startNewProfile)
-        }
-      }
-
-      ScrollView {
-        VStack(alignment: .leading, spacing: 8) {
-          ForEach(service.profiles) { profile in
-            ProfileRow(profile: profile) { startEditing(profile: profile) }
-              .contextMenu { contextMenu(for: profile) }
-          }
-        }
-        .padding(.horizontal, MainPageLayout.inset)
-        .padding(.top, MainPageLayout.contentTop)
-        .padding(.bottom, 24)
-      }
     }
     .confirmationDialog(
       "Reset Profiles?",
@@ -97,9 +67,35 @@ struct ProfilesView: View {
     }
   }
 
+  // MARK: - List
+
+  private var listColumn: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Spacer()
+        moreMenu
+        RoundIconButton(systemImage: "plus", label: "New Profile", action: addProfile)
+      }
+      .pageHeaderRow(inset: Self.listInset)
+
+      ScrollView {
+        VStack(spacing: 2) {
+          ForEach(service.profiles) { profile in
+            ProfileRow(profile: profile, isSelected: profile.id == editing.profile?.id) {
+              editing.select(profile.id)
+            }
+            .contextMenu { contextMenu(for: profile) }
+          }
+        }
+        .padding(.horizontal, Self.listInset)
+        .padding(.bottom, Self.listInset)
+      }
+    }
+  }
+
   private var moreMenu: some View {
     Menu {
-      Button("Configure Shortcuts…") { model.showSettings(.shortcuts) }
+      Button("Configure Shortcuts…") { MainWindowModel.shared.showSettings(.shortcuts) }
       Divider()
       Button("Reset to Defaults…") { isShowingResetConfirmation = true }
         .disabled(service.profiles.isEmpty || isResettingProfiles)
@@ -116,8 +112,7 @@ struct ProfilesView: View {
 
   @ViewBuilder
   private func contextMenu(for profile: Profile) -> some View {
-    Button("Edit") { startEditing(profile: profile) }
-    Button("Set Default") { Task { try? await service.setDefault(profile.id) } }
+    Button("Set Default") { change { try await service.setDefault(profile.id) } }
       .disabled(!profile.isEnabled || profile.isDefault)
     Button("Duplicate") { duplicateProfile(profile) }
     if profile.isEnabled {
@@ -127,11 +122,64 @@ struct ProfilesView: View {
     }
     Divider()
     Button("Delete…", role: .destructive) { profilePendingDeletion = profile }
+      .disabled(isOnlyProfile)
   }
 
-  // MARK: - Editing
+  private var isOnlyProfile: Bool { service.profiles.count == 1 }
 
-  private func startNewProfile() {
+  // MARK: - Settings of the open profile
+
+  @ViewBuilder
+  private var detailColumn: some View {
+    if let profile = editing.profile {
+      VStack(spacing: 0) {
+        detailHeader(for: profile)
+
+        ProfileEditor(
+          profile: Binding(
+            // Controls of the profile shown before this one can still read theirs.
+            get: { editing.profile.flatMap { $0.id == profile.id ? $0 : nil } ?? profile },
+            set: { editing.edit($0) }),
+          showsAdvanced: $showsAdvanced)
+          .id(profile.id)
+      }
+    } else {
+      Color.clear
+    }
+  }
+
+  private func detailHeader(for profile: Profile) -> some View {
+    HStack(spacing: 8) {
+      Text(profile.title)
+        .font(.title3.weight(.semibold))
+        .lineLimit(1)
+
+      Spacer(minLength: 12)
+
+      // Up here, so it has a place of its own and the settings under it stay still.
+      if let problem = editing.problem {
+        Label("Not saved. \(problem)", systemImage: "exclamationmark.triangle.fill")
+          .font(.caption)
+          .foregroundStyle(.red)
+          .lineLimit(2)
+          // Two lines of this fit the row and leave space for the title.
+          .frame(width: 170, alignment: .leading)
+      }
+
+      RoundIconButton(systemImage: "plus.square.on.square", label: "Duplicate") {
+        duplicateProfile(profile)
+      }
+      RoundIconButton(systemImage: "trash", label: "Delete") {
+        profilePendingDeletion = profile
+      }
+      .disabled(isOnlyProfile)
+    }
+    .formHeaderRow()
+  }
+
+  // MARK: - Changes
+
+  private func addProfile() {
     let now = Date()
     let settings = SettingsManager.shared
     settings.ensureAPIKeyLoaded()
@@ -148,7 +196,7 @@ struct ProfilesView: View {
 
     let profile = Profile(
       id: UUID().uuidString,
-      title: "New Profile",
+      title: freeTitle("New Profile"),
       isDefault: service.profiles.isEmpty,
       isEnabled: true,
       shortcut: nil,
@@ -161,250 +209,137 @@ struct ProfilesView: View {
       createdAt: now,
       updatedAt: now
     )
-    model.draft = ProfileDraft(profile: profile, isNew: true)
+    create(profile)
   }
-
-  private func startEditing(profile: Profile) {
-    var profile = profile
-    profile.iconColor = nil
-    model.draft = ProfileDraft(profile: profile, isNew: false)
-  }
-
-  private func saveDraft() {
-    guard var draft = model.draft else { return }
-    draft.profile.iconColor = nil
-    model.draft = draft
-    Task {
-      do {
-        if draft.isNew {
-          try await service.create(from: draft.profile)
-        } else {
-          try await service.update(profile: draft.profile)
-        }
-        model.draft = nil
-      } catch {
-        errorMessage = error.localizedDescription
-      }
-    }
-  }
-
-  /// The draft's profile; `fallback` covers the moment after the editor closes, when the
-  /// editor's last render may still read it.
-  private func draftBinding(fallback: Profile) -> Binding<Profile> {
-    Binding(
-      get: { model.draft?.profile ?? fallback },
-      set: { profile in
-        model.draft?.profile = profile
-        model.draft?.profile.updatedAt = Date()
-      }
-    )
-  }
-
-  // MARK: - Changes from the list
 
   private func duplicateProfile(_ profile: Profile) {
-    Task {
-      do {
-        var copy = profile
-        copy.title = profile.title + " Copy"
-        copy.shortcut = nil
-        copy.isDefault = false
-        copy.iconColor = nil
-        try await service.create(from: copy)
-      } catch { errorMessage = error.localizedDescription }
+    var copy = profile
+    copy.title = freeTitle(profile.title + " Copy")
+    copy.shortcut = nil
+    copy.isDefault = false
+    copy.iconColor = nil
+    create(copy)
+  }
+
+  /// Saves a new profile and opens it with its name ready to type over.
+  private func create(_ profile: Profile) {
+    change {
+      let id = try await service.create(from: profile)
+      editing.newProfileID = id
+      editing.select(id)
     }
+  }
+
+  private func freeTitle(_ title: String) -> String {
+    ProfileSummary.freeTitle(title, taken: service.profiles.map(\.title))
   }
 
   private func setEnabled(_ profile: Profile, _ enabled: Bool) {
-    Task {
-      do {
-        var updated = profile
-        updated.isEnabled = enabled
-        if !enabled { updated.isDefault = false }
-        updated.updatedAt = Date()
-        try await service.update(profile: updated)
-      } catch {
-        errorMessage = error.localizedDescription
-      }
+    change {
+      guard var updated = service.profiles.first(where: { $0.id == profile.id }) else { return }
+      updated.isEnabled = enabled
+      if !enabled { updated.isDefault = false }
+      updated.updatedAt = Date()
+      try await service.update(profile: updated)
     }
   }
 
   private func deleteProfile(_ profile: Profile) {
-    Task {
-      do {
-        try await service.remove(id: profile.id)
-      } catch {
-        errorMessage = error.localizedDescription
+    if editing.profile?.id == profile.id {
+      // Move to the next row down, or the one above when the last row goes.
+      let rows = service.profiles
+      if let index = rows.firstIndex(where: { $0.id == profile.id }) {
+        let neighbour = rows.indices.contains(index + 1) ? rows[index + 1] : rows[..<index].last
+        if let neighbour { editing.select(neighbour.id) }
       }
     }
+    change { try await service.remove(id: profile.id) }
   }
 
   private func performProfileReset() {
     guard !isResettingProfiles else { return }
-    isShowingResetConfirmation = false
     isResettingProfiles = true
-    Task { @MainActor in
+    change {
+      defer { isResettingProfiles = false }
+      try await service.resetToDefaults()
+    }
+  }
+
+  /// Runs a change to the saved profiles, after any change still being typed, and shows what
+  /// went wrong if it fails.
+  private func change(_ body: @escaping @MainActor () async throws -> Void) {
+    Task {
+      await editing.save()
       do {
-        try await service.resetToDefaults()
-        errorMessage = nil
+        try await body()
       } catch {
         errorMessage = error.localizedDescription
       }
-      isResettingProfiles = false
     }
   }
 }
 
-/// One profile in the list: its icon and name, what it transcribes with and does with the
-/// text, and its shortcut. Clicking it opens the editor.
+/// One profile in the list: its icon, name and shortcut, then what it transcribes with and does
+/// with the text.
 private struct ProfileRow: View {
   let profile: Profile
-  let open: () -> Void
+  let isSelected: Bool
+  let select: () -> Void
   @State private var isHovering = false
 
   var body: some View {
-    Button(action: open) {
-      HStack(spacing: 12) {
+    Button(action: select) {
+      HStack(spacing: 10) {
         ProfileListIconView(iconName: profile.iconName, colorToken: nil)
-          .opacity(profile.isEnabled ? 1 : 0.4)
 
-        Text(profile.title)
-          .fontWeight(.medium)
-          .foregroundStyle(profile.isEnabled ? .primary : .secondary)
-          .lineLimit(1)
-          .layoutPriority(1)
-
-        if profile.isDefault {
-          ProfileTag(title: "Default", foreground: Self.defaultInk, background: Self.defaultTint)
-        }
-        if !profile.isEnabled {
-          ProfileTag(
-            title: "Disabled", foreground: .secondary, background: Color.primary.opacity(0.07))
-        }
-
-        Spacer(minLength: 12)
-
-        Text(ProfileSummary.line(for: profile))
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-          .truncationMode(.tail)
-
-        if let shortcut = profile.shortcut, !shortcut.isEmpty {
-          Text(ShortcutRecorderView.displayText(for: shortcut))
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 6) {
+            Text(profile.title)
+              .fontWeight(.medium)
+              .lineLimit(1)
+            Spacer(minLength: 4)
+            if let shortcut = profile.shortcut, !shortcut.isEmpty {
+              Text(ShortcutRecorderView.displayText(for: shortcut))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            }
+          }
+          Text(ProfileSummary.row(for: profile))
             .font(.caption)
-            .foregroundStyle(Color.primary.opacity(0.75))
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
-            .fixedSize()
-            .opacity(profile.isEnabled ? 1 : 0.5)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
       }
-      .padding(.horizontal, 14)
-      .frame(minHeight: 52)
-      .background(
-        RoundedRectangle(cornerRadius: MainPageLayout.cardRadius, style: .continuous)
-          .fill(Color.primary.opacity(isHovering ? 0.035 : 0))
-      )
-      .mainCard()
-      .contentShape(RoundedRectangle(cornerRadius: MainPageLayout.cardRadius))
+      .opacity(profile.isEnabled ? 1 : 0.5)
+      .padding(.horizontal, 10)
+      .padding(.vertical, 9)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(fillOpacity)))
+      .contentShape(RoundedRectangle(cornerRadius: 8))
     }
     .buttonStyle(.plain)
     .onHover { isHovering = $0 }
     .accessibilityLabel(profile.title)
-    .accessibilityValue(accessibilityValue)
+    .accessibilityValue(ProfileSummary.row(for: profile))
+    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
   }
 
-  private var accessibilityValue: String {
-    var parts: [String] = []
-    if profile.isDefault { parts.append("Default") }
-    if !profile.isEnabled { parts.append("Disabled") }
-    parts.append(ProfileSummary.line(for: profile))
-    return parts.joined(separator: ", ")
-  }
-
-  private static let defaultInk = Color(
-    light: NSColor(red: 0.12, green: 0.42, blue: 0.2, alpha: 1),
-    dark: NSColor(red: 0.55, green: 0.85, blue: 0.62, alpha: 1))
-  private static let defaultTint = Color(
-    light: NSColor(red: 0.89, green: 0.95, blue: 0.9, alpha: 1),
-    dark: NSColor(red: 0.3, green: 0.75, blue: 0.4, alpha: 0.18))
-}
-
-private struct ProfileTag: View {
-  let title: String
-  let foreground: Color
-  let background: Color
-
-  var body: some View {
-    Text(title)
-      .font(.caption.weight(.medium))
-      .foregroundStyle(foreground)
-      .padding(.horizontal, 7)
-      .frame(height: 20)
-      .background(RoundedRectangle(cornerRadius: 5).fill(background))
-      .fixedSize()
+  private var fillOpacity: Double {
+    if isSelected { return 0.09 }
+    return isHovering ? 0.05 : 0
   }
 }
 
 // MARK: - Editor
-
-/// One profile being edited: a title bar with Back and Save, then its settings.
-struct ProfileDetailView: View {
-  @Binding var profile: Profile
-  @Binding var showsAdvanced: Bool
-  let isNewDraft: Bool
-  let onBack: () -> Void
-  let onSave: () -> Void
-  let onDuplicate: () -> Void
-  let onDelete: () -> Void
-  @State private var isConfirmingDelete = false
-
-  var body: some View {
-    VStack(spacing: 0) {
-      titleBar
-
-      ProfileEditor(
-        profile: $profile, showsAdvanced: $showsAdvanced, isNewDraft: isNewDraft,
-        onDuplicate: onDuplicate, onDelete: { isConfirmingDelete = true })
-    }
-    .onChange(of: profile.isEnabled) { _, enabled in
-      // Only an enabled profile can be the default.
-      if !enabled {
-        profile.isDefault = false
-      }
-    }
-    .confirmationDialog(
-      "Delete “\(profile.title)”?",
-      isPresented: $isConfirmingDelete,
-      titleVisibility: .visible
-    ) {
-      Button("Delete Profile", role: .destructive, action: onDelete)
-      Button("Cancel", role: .cancel) {}
-    }
-  }
-
-  private var titleBar: some View {
-    PageHeader(isNewDraft ? "New profile" : "Edit profile", onBack: onBack) {
-      Button(action: onSave) {
-        Text("Save").frame(minWidth: 44)
-      }
-      .buttonStyle(SettingsButton())
-      .settingsButtonStyle(.primary)
-      .keyboardShortcut(.defaultAction)
-    }
-  }
-}
 
 /// A profile's settings, as cards: its name and what starts it, how it transcribes, then what it
 /// does with the text. The rest waits under Advanced settings, closed until asked for.
 private struct ProfileEditor: View {
   @Binding var profile: Profile
   @Binding var showsAdvanced: Bool
-  let isNewDraft: Bool
-  let onDuplicate: () -> Void
-  let onDelete: () -> Void
   @ObservedObject private var settings = SettingsManager.shared
+  @FocusState private var isNaming: Bool
 
   private let postProcessingOptions = PostProcessingModelOption.allOptions
 
@@ -440,6 +375,7 @@ private struct ProfileEditor: View {
               // A form aligns its fields' text to the right.
               .multilineTextAlignment(.leading)
               .frame(width: 200)
+              .focused($isNaming)
           }
         }
 
@@ -477,34 +413,19 @@ private struct ProfileEditor: View {
         advancedToggle
       }
 
-      if showsAdvanced {
-        if hasAdvancedRows {
-          Section { statusRows }
-        }
-
-        if !isNewDraft {
-          Section {
-            LabeledContent("Duplicate or delete this profile") {
-              HStack(spacing: 8) {
-                Button("Duplicate", action: onDuplicate)
-                Button(role: .destructive, action: onDelete) {
-                  Text("Delete…").foregroundStyle(.red)
-                }
-              }
-            }
-          }
-        }
+      if showsAdvanced && hasAdvancedRows {
+        Section { statusRows }
       }
     }
     .formStyle(.grouped)
     .scrollContentBackground(.hidden)
     .onAppear {
       settings.ensureAPIKeyLoaded()
-      profile.iconColor = nil
-      useDefaultCleanupModelIfUnknown()
-    }
-    .onChange(of: profile.postProcessingEnabled) { _, enabled in
-      if enabled { useDefaultCleanupModelIfUnknown() }
+      let editing = ProfileEditing.shared
+      if editing.newProfileID == profile.id {
+        editing.newProfileID = nil
+        isNaming = true
+      }
     }
   }
 
@@ -537,7 +458,7 @@ private struct ProfileEditor: View {
 
   /// Opens and closes the advanced settings. Closed, it lists what is on under it.
   private var advancedToggle: some View {
-    let items = ProfileSummary.advancedItems(for: profile, isNewDraft: isNewDraft)
+    let items = ProfileSummary.advancedItems(for: profile)
     return Button {
       withAnimation(.easeInOut(duration: 0.15)) { showsAdvanced.toggle() }
     } label: {
@@ -568,8 +489,10 @@ private struct ProfileEditor: View {
 
   @ViewBuilder
   private var statusRows: some View {
+    // There is always a default, so it moves by turning this on in another profile.
     Toggle("Default profile", isOn: $profile.isDefault)
-      .disabled(!profile.isEnabled)
+      .disabled(!profile.isEnabled || profile.isDefault)
+      .help(profile.isDefault ? "Turn this on in another profile to change the default" : "")
     Toggle("Enabled", isOn: $profile.isEnabled)
   }
 
@@ -581,10 +504,7 @@ private struct ProfileEditor: View {
         Text("Spells names and terms the way they appear there")
       }
 
-      // Tuning reads the profile's saved history, so a new one has nothing to tune yet.
-      if !isNewDraft {
-        ProfileTuningRows(profile: $profile, settings: settings)
-      }
+      ProfileTuningRows(profile: $profile, settings: settings)
     }
 
     if let tidyConfig {
@@ -600,16 +520,6 @@ private struct ProfileEditor: View {
         Text("Lets Echo pick this profile from what is on screen")
       }
       .autocorrectionDisabled()
-    }
-  }
-
-  private func useDefaultCleanupModelIfUnknown() {
-    let trimmed = profile.postProcessingModel.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty || !postProcessingOptions.contains(where: { $0.value == trimmed }) {
-      profile.postProcessingModel = PostProcessingModelOption.defaultOption(
-        hasGroqKey: settings.hasAPIKey,
-        hasOpenRouterKey: settings.hasOpenRouterAPIKey
-      ).value
     }
   }
 
@@ -648,7 +558,8 @@ private struct ProfileShortcutRow: View {
         }
         let isBlocked = problem?.isBlocking == true
         rejected = isBlocked ? recorded : nil
-        profile.shortcut = isBlocked ? nil : recorded
+        // Changes save at once, so a shortcut that is turned down leaves the old one in place.
+        if !isBlocked { profile.shortcut = recorded }
       })
   }
 

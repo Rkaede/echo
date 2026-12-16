@@ -8,6 +8,24 @@ enum ProfileSummary {
     "\(transcriptionLabel(for: profile)) · \(textHandling(for: profile))"
   }
 
+  /// The second line of a row in the Profiles list: its state when that is not the usual one,
+  /// then what it runs. "Default · Scribe v3 Live · no clean-up".
+  static func row(for profile: Profile) -> String {
+    var parts: [String] = []
+    if profile.isDefault { parts.append("Default") }
+    if !profile.isEnabled { parts.append("Disabled") }
+    return (parts + [line(for: profile)]).joined(separator: " · ")
+  }
+
+  /// The title, or the title with the first free number after it when a profile has it already.
+  static func freeTitle(_ title: String, taken: [String]) -> String {
+    let taken = Set(taken.map { $0.lowercased() })
+    guard taken.contains(title.lowercased()) else { return title }
+    var number = 2
+    while taken.contains("\(title) \(number)".lowercased()) { number += 1 }
+    return "\(title) \(number)"
+  }
+
   /// The live model when there is one, otherwise the upload model, or its stored ID when Echo
   /// no longer offers it.
   static func transcriptionLabel(for profile: Profile) -> String {
@@ -28,11 +46,11 @@ enum ProfileSummary {
   /// What is on among the editor's advanced settings, for the label of the closed fold:
   /// "reads the screen, learning". Only settings the fold would show count, so a setting left
   /// on under clean-up that is now off is not listed.
-  static func advancedItems(for profile: Profile, isNewDraft: Bool) -> [String] {
+  static func advancedItems(for profile: Profile) -> [String] {
     var items: [String] = []
     let cleansUp = profile.mode == .dictate && profile.postProcessingEnabled
     if cleansUp && profile.usesScreenContext { items.append("reads the screen") }
-    if cleansUp && profile.autoTuneEnabled && !isNewDraft { items.append("learning") }
+    if cleansUp && profile.autoTuneEnabled { items.append("learning") }
     if profile.liveTranscriptionConfig?.nativeEditing == true { items.append("ElevenLabs tidy") }
     if profile.isDefault { items.append("default") }
     if !profile.isEnabled { items.append("disabled") }

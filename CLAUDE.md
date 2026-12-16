@@ -207,13 +207,14 @@ The codebase follows MVVM pattern with clear separation:
 
 2. **ViewModels/** - Orchestration and business logic
    - `TranscriptionViewModel.swift` - Main workflow controller that coordinates recording, API calls, and pasting
+   - `ProfileEditing.swift` - The profile open on the Profiles page: saves changes half a second after the last one, keeps the old value of a name, prompt or shortcut that is not allowed, and follows changes made elsewhere (prompt tuning, a new default)
 
 3. **Views/** - SwiftUI interfaces
    - `OverlayView.swift` - Floating status window (300x60 with padding for animations)
-   - `MainWindowView.swift` - The main window (menu bar › Open Echo, ⌘,): a sidebar with Home, Profiles and History, and Settings pinned at the bottom. `MainWindowModel.shared` holds the page, the Settings tab and the profile being edited, so other code can open a page (`show`, `showSettings`, `showHistory(selecting:)`). Also the shared page pieces (`PageHeader`, `mainCard`, `MainPageLayout`)
+   - `MainWindowView.swift` - The main window (menu bar › Open Echo, ⌘,): a sidebar with Home, Profiles and History, and Settings pinned at the bottom. `MainWindowModel.shared` holds the page and the Settings tab, so other code can open a page (`show`, `showSettings`, `showHistory(selecting:)`). Pages have no titles, since the sidebar shows where you are. Also the shared page pieces (`pageHeaderRow`, `formHeaderRow`, `mainCard`, `MainPageLayout`)
    - `HomeView.swift` - Home: stat tiles (with the cost), dictations per day or week, the three latest dictations, and the rest of the statistics under Details
-   - `SettingsView.swift` - The Settings page's sections (General, Providers, Shortcuts, Sound, History, Permissions, About), shown behind pills in the main window, and shared helpers such as `SettingsCaption`
-   - `ProfilesView.swift` - The Profiles page: one row per profile (context menu for set default, duplicate, enable and delete), and the editor that replaces the list while a profile is edited, with Advanced settings closed by default
+   - `SettingsView.swift` - The Settings page's sections (General, Providers, Shortcuts, Sound, History, Permissions, About), shown behind a native segmented control in the main window, and shared helpers such as `SettingsCaption`
+   - `ProfilesView.swift` - The Profiles page: a list on the left (context menu for set default, duplicate, enable and delete) and the selected profile's settings on the right, with Advanced settings closed by default. There is no Save button: changes go through `ProfileEditing`
    - `OnboardingView.swift` - First-time setup flow for permissions and API key
    - `HistoryView.swift` - Transcription history browser with search and audio playback
    - `StatisticsView.swift` - The statistics on Home: tiles and activity (`.overview`), then under Details costs, dictation length, responsiveness, and speed and failure rates for transcription and clean-up models (`.details`)
@@ -283,7 +284,6 @@ The codebase follows MVVM pattern with clear separation:
    - `OverlayWaveformView.swift` - Real-time audio waveform visualization
    - `ProfileAppearancePalette.swift` - Profile visual customization
    - `ProfileListIconView.swift` - Profile icons in lists
-   - `SettingsButton.swift` - Reusable settings button component
    - `ShortcutRecorderView.swift` - Hotkey recording interface
 
 ## Key Implementation Details
@@ -421,6 +421,8 @@ transcription model (`TranscriptionModels.swift`) and post-processing model
 - **UserDefaults**: Non-sensitive preferences (selected model, onboarding status, profile settings)
 - **SQLite Database**: Transcription history via `DatabaseService` and `HistoryManager`
   - Storage location: Application Support directory (inside the app's sandbox container)
+  - The repositories are separate actors sharing one connection, so it is opened with
+    `SQLITE_OPEN_FULLMUTEX`
   - `transcription_history` keeps the raw transcript (`transcribed_text`) and, from schema v8,
     `profile_id`, `post_processed_text` and `post_processing_model`.
     `CleanupReviewPrompt` documents these columns for coding agents, so keep it in step with
